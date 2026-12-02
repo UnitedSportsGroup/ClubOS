@@ -24,7 +24,7 @@ const UPSELLS: { id: string; cats: string[]; title: string; blurb: string }[] = 
   { id: "meal", cats: ["meal"], title: "Extra meals", blurb: "More Victoria Foods meals at the ground." },
   { id: "experience", cats: ["experience"], title: "Christchurch experiences", blurb: "We book attractions with your team on a free day around your games." },
 ];
-const GREEN = "#34C759";
+const GREEN = "#1E8E3E";
 
 export default function CicPackagePlayerPage() {
   const [, params] = useRoute("/cic-player/:token");
@@ -246,9 +246,9 @@ export default function CicPackagePlayerPage() {
 }
 
 function ProofStatus({ proof }: { proof: any }) {
-  if (!proof) return <p className="mt-1 flex items-start gap-2 text-[13px]" style={{ color: "#FF9F0A" }}><AlertTriangle size={15} className="mt-0.5 shrink-0" /> Not uploaded yet. Your player needs it to take the field.</p>;
+  if (!proof) return <p className="mt-1 flex items-start gap-2 text-[13px]" style={{ color: "#A85F00" }}><AlertTriangle size={15} className="mt-0.5 shrink-0" /> Not uploaded yet. Your player needs it to take the field.</p>;
   if (proof.status === "verified") return <p className="mt-1 text-[13px]" style={{ color: GREEN }}><CheckCircle2 size={15} className="mr-1 inline" />{proof.label} checked and accepted.</p>;
-  if (proof.status === "rejected") return <p className="mt-1 text-[13px]" style={{ color: "#FF6961" }}>We couldn't accept the {proof.label.toLowerCase()} you sent{proof.note ? `: ${proof.note}` : "."} Please upload it again.</p>;
+  if (proof.status === "rejected") return <p className="mt-1 text-[13px]" style={{ color: "#C62828" }}>We couldn't accept the {proof.label.toLowerCase()} you sent{proof.note ? `: ${proof.note}` : "."} Please upload it again.</p>;
   return <p className="mt-1 text-[13px]" style={{ color: GREEN }}><CheckCircle2 size={15} className="mr-1 inline" />{proof.label} uploaded. We'll check it before the tournament.</p>;
 }
 

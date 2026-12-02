@@ -62,6 +62,10 @@ function isPublicDarkSurface(): boolean {
   const startsWithAny = (...prefixes: string[]) =>
     prefixes.some((p) => path === p || path.startsWith(`${p}/`));
 
+  // CIC 2027 team packages are LIGHT (walkthrough with Legacy Sport, 2 Dec 2026:
+  // "too dark — a lighter, CIC-branded look"), although the rest of the host is dark.
+  if (startsWithAny("/cic-package", "/cic-package-group", "/cic-join", "/cic-player", "/cic-parents", "/cic-parent")) return false;
+
   return (
     // Venue booking flow — book.* subdomain, /book and /book/success.
     host.startsWith("book.") ||

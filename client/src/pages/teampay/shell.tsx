@@ -74,7 +74,7 @@ export function TeampayShell({
             {eyebrow && (
               <div
                 className="text-[11px] font-semibold uppercase"
-                style={{ color: brand.accent, letterSpacing: "0.14em" }}
+                style={{ color: (brand as any).accentInk ?? brand.accent, letterSpacing: "0.14em" }}
               >
                 {eyebrow}
               </div>

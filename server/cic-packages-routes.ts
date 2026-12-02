@@ -8,6 +8,7 @@ import { requireAuth, requireTab } from "./auth";
 import multer from "multer";
 import * as pk from "./cic-packages";
 import * as team from "./cic-packages-team";
+import * as catalog from "./cic-packages-catalog";
 
 const TAB = "cic-packages";
 const CIC_SLUG = "christchurch-international-cup";
@@ -68,15 +69,24 @@ export function registerCicPackagesRoutes(app: Express) {
     try { answer(res, await pk.confirmGroupPayment(String(req.params.token), Number(req.body?.paymentId))); } catch (e) { fail(res, "group confirm", e); }
   });
 
-  // Staff and the page can preview the server's price for a set of choices.
+  // The partner catalogue the page prices from: rooms, vehicles, insurance, what is left.
+  app.get("/api/public/cic/packages/catalog", async (_req, res) => {
+    try { res.set("Cache-Control", "no-store"); res.json(await catalog.loadCatalog(pk.CIC_ORG_ID)); } catch (e) { fail(res, "catalog", e); }
+  });
+  // The server's own price for a set of choices (several teams priced in order).
   app.post("/api/public/cic/packages/quote", async (req, res) => {
     try {
-      const { cleanInput } = await import("@shared/cic-packages-core");
-      const input = cleanInput(req.body?.input);
-      if (!input) return res.status(400).json({ message: "Bad input." });
-      const m = pk.priceBooking(input, await pk.tripPrices());
-      res.json({ totalCents: m.totalCents, invoiceCents: m.invoiceCents, depositCents: m.depositCents, playerShareCents: m.playerShareCents });
+      const { cleanInput, quoteAll } = await import("@shared/cic-packages-core");
+      const cat = await catalog.loadCatalog(pk.CIC_ORG_ID);
+      const raws = Array.isArray(req.body?.inputs) ? req.body.inputs.slice(0, 8) : [req.body?.input];
+      const inputs = raws.map((r: any) => cleanInput(r, cat));
+      if (inputs.some((i: any) => !i)) return res.status(400).json({ message: "Bad input." });
+      res.json({ quotes: quoteAll(inputs as any, cat) });
     } catch (e) { fail(res, "quote", e); }
+  });
+  // The confirmation page (a team token; a grouped team answers for its whole group).
+  app.get("/api/public/cic/packages/booking/:token/confirmation", async (req, res) => {
+    try { const c = await pk.getConfirmation(String(req.params.token)); c ? res.json(c) : notFound(res); } catch (e) { fail(res, "confirmation", e); }
   });
 
   // ── the manager ──
@@ -197,6 +207,22 @@ export function registerCicPackagesRoutes(app: Express) {
   });
   app.post("/api/admin/cic-packages/bookings/:id", requireAuth, requireTab(TAB), cicOnly, async (req, res) => {
     try { answer(res, await pk.adminUpdateBooking(pk.CIC_ORG_ID, Number(req.params.id), req.body)); } catch (e) { fail(res, "admin update", e); }
+  });
+  // The partner catalogue and settings.
+  app.get("/api/admin/cic-packages/catalog", requireAuth, requireTab(TAB), cicOnly, async (_req, res) => {
+    try { res.json(await catalog.adminCatalog(pk.CIC_ORG_ID)); } catch (e) { fail(res, "admin catalog", e); }
+  });
+  const save = (kind: "provider" | "room" | "vehicle" | "insurance") => async (req: Request, res: Response) => {
+    const id = req.params.id ? Number(req.params.id) : undefined;
+    const fn = { provider: catalog.adminSaveProvider, room: catalog.adminSaveRoom, vehicle: catalog.adminSaveVehicle, insurance: catalog.adminSaveInsurance }[kind];
+    try { answer(res, await fn(pk.CIC_ORG_ID, req.body, id)); } catch (e) { fail(res, `save ${kind}`, e); }
+  };
+  for (const kind of ["provider", "room", "vehicle", "insurance"] as const) {
+    app.post(`/api/admin/cic-packages/catalog/${kind}`, requireAuth, requireTab(TAB), cicOnly, save(kind));
+    app.post(`/api/admin/cic-packages/catalog/${kind}/:id`, requireAuth, requireTab(TAB), cicOnly, save(kind));
+  }
+  app.post("/api/admin/cic-packages/settings", requireAuth, requireTab(TAB), cicOnly, async (req, res) => {
+    try { answer(res, await catalog.adminSaveSettings(pk.CIC_ORG_ID, req.body)); } catch (e) { fail(res, "settings", e); }
   });
   app.post("/api/admin/cic-packages/extras", requireAuth, requireTab(TAB), cicOnly, async (req, res) => {
     try { answer(res, await pk.adminSaveExtra(pk.CIC_ORG_ID, req.body)); } catch (e) { fail(res, "extra new", e); }

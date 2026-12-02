@@ -15,14 +15,15 @@ const money = (c: number | null | undefined) =>
 const day = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString("en-NZ", { day: "numeric", month: "short", timeZone: "Pacific/Auckland" }) : "—";
 
-type View = "bookings" | "extras-orders" | "catalogue";
+type View = "bookings" | "partners" | "extras-orders" | "catalogue";
 const VIEWS: { id: View; label: string }[] = [
-  { id: "bookings", label: "Bookings" }, { id: "extras-orders", label: "Extras bought" }, { id: "catalogue", label: "Extras catalogue" },
+  { id: "bookings", label: "Bookings" }, { id: "partners", label: "Partners & rates" },
+  { id: "extras-orders", label: "Extras bought" }, { id: "catalogue", label: "Extras catalogue" },
 ];
 const STATUS: Record<string, { label: string; cls: string }> = {
-  held: { label: "Held, no deposit", cls: "bg-amber-500/15 text-amber-300 border-amber-500/30" },
-  expired: { label: "Hold lapsed", cls: "bg-white/5 text-white/50 border-white/10" },
-  booked: { label: "Booked", cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" },
+  submitted: { label: "Submitted", cls: "bg-amber-500/15 text-amber-300 border-amber-500/30" },
+  booked: { label: "Deposit paid", cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" },
+  paid: { label: "Paid in full", cls: "bg-emerald-500/25 text-emerald-200 border-emerald-500/40" },
   cancelled: { label: "Cancelled", cls: "bg-red-500/15 text-red-300 border-red-500/30" },
 };
 
@@ -59,21 +60,21 @@ export default function CicPackagesAdmin() {
   if (error) return <div className="p-8 text-red-300">Couldn't load packages: {(error as Error).message}</div>;
 
   const all: any[] = data?.bookings ?? [];
-  const bookings = all.filter((b) => showAll || (!b.quarantined && b.status !== "expired" && b.status !== "cancelled"));
-  const booked = all.filter((b) => b.status === "booked");
-  const held = all.filter((b) => b.status === "held" && !b.quarantined);
+  const bookings = all.filter((b) => showAll || (!b.quarantined && b.status !== "cancelled"));
+  const booked = all.filter((b) => b.status === "booked" || b.status === "paid");
+  const held = all.filter((b) => b.status === "submitted" && !b.quarantined);
 
   return (
     <div className="p-4 sm:p-8">
       <h1 className="text-2xl font-semibold text-white">Packages</h1>
       <p className="mt-1 text-[14px] text-white/50">
         CIC 2027 trips booked on <a href="https://packages.cicyouth.com" target="_blank" rel="noreferrer" className="underline">packages.cicyouth.com</a>.
-        10% non-refundable deposit, 14-day hold, then three instalments. Players register on their team's link.
+        A place is confirmed on submit. 10% non-refundable deposit within 14 days (Legacy teams flying: once flights are confirmed), balance by 30 April 2027. Beds and vehicles are held the moment a team submits.
       </p>
 
       <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="Teams booked" value={String(booked.length)} icon={Users} />
-        <Stat label="Held, waiting on deposit" value={String(held.length)} icon={Clock} />
+        <Stat label="Waiting on deposit" value={String(held.length)} icon={Clock} />
         <Stat label="Paid toward trips" value={money(booked.reduce((s, b) => s + b.paidTowardCents, 0))} icon={Wallet} />
         <Stat label="Extras sold" value={money(all.reduce((s, b) => s + b.extrasPaidCents, 0))} icon={Package} />
       </div>
@@ -99,7 +100,9 @@ export default function CicPackagesAdmin() {
                   <div className="min-w-0 flex-1">
                     <div className="font-medium text-white">{b.clubName}{b.teamName ? ` · ${b.teamName}` : ""} <span className="text-white/45">· {b.ageGroup} · {b.packageName}</span></div>
                     <div className="text-[12px] text-white/45">
-                      {b.managerName} · {b.registered}/{b.players} registered · {b.status === "held" ? `hold ends ${day(b.expiresAt)}` : `booked ${day(b.createdAt)}`}
+                      {b.managerName} · {b.registered}/{b.players} registered · {b.status === "submitted" ? (b.flightsStatus === "requested" && b.packageId === "legacy" ? "deposit waits on Legacy flights" : `deposit due ${day(b.depositDueOn)}${b.depositOverdue ? " · OVERDUE" : ""}`) : `submitted ${day(b.createdAt)}`}
+                      {b.flightsStatus === "requested" ? ` · flights asked of Legacy${b.departFrom ? ` from ${b.departFrom}` : ""}` : b.flightsStatus === "confirmed" ? " · Legacy flights confirmed" : ""}
+                      {b.checkin ? ` · stays ${b.checkin.slice(5)} to ${b.checkout.slice(5)}` : ""}
                       {b.groupId ? ` · booked with ${all.filter((x) => x.groupId === b.groupId && x.id !== b.id).map((x) => x.ageGroup).join(", ")}, one deposit` : ""}
                       {b.visaSupport === true ? " · NEEDS VISA SUPPORT" : b.visaSupport === false ? " · no visa support needed" : ""}
                       {b.quarantined ? " · flagged as likely spam" : ""}
@@ -118,6 +121,7 @@ export default function CicPackagesAdmin() {
         </div>
       )}
 
+      {view === "partners" && <Partners />}
       {view === "extras-orders" && <ExtrasOrders rows={data?.extrasOrders ?? []} />}
       {view === "catalogue" && <Catalogue extras={data?.extras ?? []} interest={data?.interest ?? []} />}
     </div>
@@ -171,7 +175,7 @@ function BookingDetail({ b }: { b: any }) {
             {(data.parents ?? []).length === 0 ? <p className="mt-1 text-[13px] text-white/45">No parents have registered.</p> : (
               <ul className="mt-1 space-y-2 text-[13px]">{data.parents.map((p: any) => (
                 <li key={p.id} className="rounded-lg border border-white/10 p-2.5 text-white/80">
-                  <div className="flex justify-between gap-3"><span>{p.name} <span className="text-white/45">· {p.adults} adult{p.adults > 1 ? "s" : ""}{p.player_name ? ` · family of ${p.player_name}` : ""}</span></span>
+                  <div className="flex justify-between gap-3"><span>{p.name} <span className="text-white/45">· {p.adults} adult{p.adults === 1 ? "" : "s"}{p.children ? ` + ${p.children} child${p.children === 1 ? "" : "ren"}` : ""}{p.player_name ? ` · family of ${p.player_name}` : ""}</span></span>
                     <span className="tabular-nums">{money(p.paid_cents)} <span className="text-white/40">/ {money(p.total_cents)}</span></span></div>
                   <div className="text-[12px] text-white/45">{p.email} · {p.phone}</div>
                   {(p.lines ?? []).length > 0 && <div className="mt-1 text-[12px] text-white/60">{p.lines.map((l: any) => `${l.label} (${l.detail})`).join(" · ")}</div>}
@@ -190,6 +194,8 @@ function BookingDetail({ b }: { b: any }) {
           </div>
         </>
       )}
+      {b.status === "submitted" && <FlightsAndDeposit b={b} onSave={(body) => save.mutate(body)} busy={save.isPending} />}
+      {save.error && <p className="text-[13px] text-red-300">{(save.error as Error).message}</p>}
       <div>
         <div className="text-[12px] font-semibold uppercase tracking-wide text-white/45">Staff notes</div>
         <textarea className="mt-1 w-full rounded-lg border border-white/10 bg-transparent p-2 text-[14px] text-white" rows={2}
@@ -378,6 +384,186 @@ function ExtraRow({ x, onSave }: { x: any | null; onSave: (body: any) => void })
             sourceNote: f.sourceNote, active: f.active, sort: f.sort,
           })}>{x ? "Save" : "Add item"}</button>
       </div>
+    </div>
+  );
+}
+
+
+// Legacy Sport quotes a team's flights; staff type the price in here and set
+// when the deposit is due. The invoice, deposit and per-player price follow.
+function FlightsAndDeposit({ b, onSave, busy }: { b: any; onSave: (body: any) => void; busy: boolean }) {
+  const [amount, setAmount] = useState("");
+  const [due, setDue] = useState(b.depositDueOn ?? "");
+  const inp = "min-h-[40px] rounded-lg border border-white/10 bg-transparent px-2 text-[14px] text-white";
+  const waiting = b.flightsStatus === "requested";
+  return (
+    <div className="rounded-lg border border-amber-400/30 p-3">
+      <div className="text-[12px] font-semibold uppercase tracking-wide text-white/45">{waiting ? "Legacy Sport flights" : "Deposit due date"}</div>
+      {waiting && <p className="mt-1 text-[13px] text-white/60">Once Richard confirms the flights, enter the price here. It is added to the invoice and the per-player price, and the deposit becomes due on the date you set.</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {waiting && <input className={inp} inputMode="decimal" placeholder="Flights, NZD incl GST" value={amount} onChange={(e) => setAmount(e.target.value)} />}
+        <input className={inp} type="text" placeholder="Deposit due YYYY-MM-DD" value={due} onChange={(e) => setDue(e.target.value)} />
+        <button className="min-h-[40px] rounded-lg bg-amber-400 px-4 text-[13px] font-semibold text-black disabled:opacity-40"
+          disabled={busy || !/^\d{4}-\d{2}-\d{2}$/.test(due) || (waiting && !(Number(amount) >= 0 && amount !== ""))}
+          onClick={() => onSave(waiting ? { flights: { amount: Number(amount), depositDueOn: due } } : { depositDueOn: due })}>
+          {waiting ? "Confirm flights" : "Save date"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Partners & rates: accommodation, vehicles, insurance, the dinner delivery
+// fee, the margin on each package and who gets Legacy Sport's handover. A blank
+// rate shows to teams as "rate to come" and can't be booked.
+const BASIS_OPTS = ["quoted", "checked", "2026", "meeting", "est"];
+function Partners() {
+  const qc = useQueryClient();
+  const { data, isLoading, error } = useQuery<any>({ queryKey: ["/api/admin/cic-packages/catalog"] });
+  const [msg, setMsg] = useState<string | null>(null);
+  const post = useMutation({
+    mutationFn: ({ url, body }: { url: string; body: any }) => apiRequest("POST", url, body),
+    onSuccess: () => { setMsg("Saved."); qc.invalidateQueries({ queryKey: ["/api/admin/cic-packages/catalog"] }); },
+    onError: (e: any) => setMsg(e.message),
+  });
+  if (isLoading) return <p className="mt-6 text-white/50">Loading…</p>;
+  if (error || !data) return <p className="mt-6 text-red-300">Couldn't load the partners.</p>;
+  const save = (url: string, body: any) => { setMsg(null); post.mutate({ url, body }); };
+  const stays = (data.providers as any[]).filter((p) => p.kind === "stay");
+  const fleets = (data.providers as any[]).filter((p) => p.kind === "vehicle");
+  return (
+    <div className="mt-4 space-y-6">
+      {msg && <p className="text-[13px] text-white/70">{msg}</p>}
+      <SettingsForm s={data.settings} onSave={(b) => save("/api/admin/cic-packages/settings", b)} />
+      <h2 className="text-[16px] font-semibold text-white">Accommodation</h2>
+      {stays.map((p) => (
+        <ProviderBlock key={p.id} p={p} save={save}
+          items={(data.rooms as any[]).filter((r) => r.provider_id === p.id)}
+          kind="room" />
+      ))}
+      <NewProvider kind="stay" save={save} />
+      <h2 className="text-[16px] font-semibold text-white">Vehicles</h2>
+      {fleets.map((p) => (
+        <ProviderBlock key={p.id} p={p} save={save}
+          items={(data.vehicles as any[]).filter((v) => v.provider_id === p.id)}
+          insurance={(data.insurance as any[]).filter((i) => i.provider_id === p.id)}
+          kind="vehicle" />
+      ))}
+      <NewProvider kind="vehicle" save={save} />
+    </div>
+  );
+}
+
+const inpCls = "min-h-[36px] w-full rounded-lg border border-white/10 bg-transparent px-2 text-[13px] text-white";
+const dollars = (c: number | null | undefined) => (c == null ? "" : String(c / 100));
+
+function SettingsForm({ s, onSave }: { s: any; onSave: (b: any) => void }) {
+  const [f, setF] = useState({ dinnerDrop: dollars(s.dinnerDropCents), entry: String(s.margins.entry), base: String(s.margins.base), legacy: String(s.margins.legacy), ...s.legacy });
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  return (
+    <div className="rounded-xl border border-white/10 p-4">
+      <div className="text-[14px] font-semibold text-white">Settings</div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-4 text-[12px] text-white/50">
+        <label>Dinner delivery, $ per drop<input className={inpCls} value={f.dinnerDrop} onChange={set("dinnerDrop")} /></label>
+        <label>Margin on Entry, %<input className={inpCls} value={f.entry} onChange={set("entry")} /></label>
+        <label>Margin on Base, %<input className={inpCls} value={f.base} onChange={set("base")} /></label>
+        <label>Margin on Legacy, %<input className={inpCls} value={f.legacy} onChange={set("legacy")} /></label>
+      </div>
+      <p className="mt-1 text-[12px] text-white/40">A margin is added to supplier items (rooms, meals, vehicles, insurance, marquee, experiences), never to the entry fee. The dinner fee is split across every team staying at that place that night.</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-4 text-[12px] text-white/50">
+        <label>Legacy contact<input className={inpCls} value={f.name} onChange={set("name")} /></label>
+        <label>Company<input className={inpCls} value={f.company} onChange={set("company")} /></label>
+        <label>Email (gets the handover)<input className={inpCls} value={f.email} onChange={set("email")} /></label>
+        <label>Phone<input className={inpCls} value={f.phone} onChange={set("phone")} /></label>
+      </div>
+      <button className="mt-3 min-h-[40px] rounded-lg bg-amber-400 px-4 text-[13px] font-semibold text-black"
+        onClick={() => onSave({ dinnerDrop: f.dinnerDrop, margins: { entry: f.entry, base: f.base, legacy: f.legacy }, legacy: { name: f.name, company: f.company, email: f.email, phone: f.phone } })}>Save settings</button>
+    </div>
+  );
+}
+
+function NewProvider({ kind, save }: { kind: "stay" | "vehicle"; save: (url: string, body: any) => void }) {
+  const [name, setName] = useState("");
+  return (
+    <div className="flex gap-2">
+      <input className={inpCls} placeholder={kind === "stay" ? "New accommodation provider" : "New vehicle provider"} value={name} onChange={(e) => setName(e.target.value)} />
+      <button className="min-h-[36px] shrink-0 rounded-lg border border-white/15 px-3 text-[13px] text-white/80 disabled:opacity-40" disabled={!name.trim()}
+        onClick={() => { save("/api/admin/cic-packages/catalog/provider", { kind, name }); setName(""); }}>Add</button>
+    </div>
+  );
+}
+
+function ProviderBlock({ p, items, insurance, kind, save }: { p: any; items: any[]; insurance?: any[]; kind: "room" | "vehicle"; save: (url: string, body: any) => void }) {
+  const [f, setF] = useState({ name: p.name, blurb: p.blurb ?? "", photoUrl: p.photo_url ?? "", website: p.website ?? "", perks: (p.perks ?? []).join("\n"), active: p.active });
+  return (
+    <div className="rounded-xl border border-white/10 p-4">
+      <div className="grid gap-2 sm:grid-cols-3 text-[12px] text-white/50">
+        <label>Name<input className={inpCls} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+        <label>Photo URL<input className={inpCls} value={f.photoUrl} onChange={(e) => setF({ ...f, photoUrl: e.target.value })} /></label>
+        <label>Website<input className={inpCls} value={f.website} onChange={(e) => setF({ ...f, website: e.target.value })} /></label>
+        <label className="sm:col-span-2">Blurb<input className={inpCls} value={f.blurb} onChange={(e) => setF({ ...f, blurb: e.target.value })} /></label>
+        <label>Extras shown to teams (one per line)<textarea rows={2} className={inpCls} value={f.perks} onChange={(e) => setF({ ...f, perks: e.target.value })} /></label>
+      </div>
+      <div className="mt-2 flex items-center gap-3">
+        <label className="flex items-center gap-1.5 text-[12px] text-white/60"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Shown to teams</label>
+        <button className="min-h-[36px] rounded-lg border border-white/15 px-3 text-[13px] text-white/80"
+          onClick={() => save(`/api/admin/cic-packages/catalog/provider/${p.id}`, { ...f, perks: f.perks.split("\n") })}>Save provider</button>
+      </div>
+      <div className="mt-3 text-[12px] font-semibold uppercase tracking-wide text-white/45">{kind === "room" ? "Room types" : "Vehicles"}</div>
+      {[...items, null].map((it, i) => <ItemRow key={it?.id ?? `new-${i}`} it={it} providerId={p.id} kind={kind} save={save} />)}
+      {insurance && (
+        <>
+          <div className="mt-3 text-[12px] font-semibold uppercase tracking-wide text-white/45">Insurance options</div>
+          {[...insurance, null].map((it, i) => <InsuranceRow key={it?.id ?? `new-${i}`} it={it} providerId={p.id} save={save} />)}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ItemRow({ it, providerId, kind, save }: { it: any | null; providerId: number; kind: "room" | "vehicle"; save: (url: string, body: any) => void }) {
+  const room = kind === "room";
+  const [f, setF] = useState({
+    name: it?.name ?? "", size: String(room ? it?.sleeps ?? "" : it?.seats ?? ""), rate: dollars(it?.rate_cents),
+    count: String(room ? it?.allotment ?? 0 : it?.fleet ?? 0), basis: it?.basis ?? "quoted", photoUrl: it?.photo_url ?? "", note: it?.note ?? "", active: it?.active ?? true,
+  });
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
+  const body = room
+    ? { providerId, name: f.name, sleeps: f.size, rate: f.rate, allotment: f.count, basis: f.basis, photoUrl: f.photoUrl, note: f.note, active: f.active }
+    : { providerId, name: f.name, seats: f.size, rate: f.rate, fleet: f.count, basis: f.basis, photoUrl: f.photoUrl, note: f.note, active: f.active };
+  return (
+    <div className="mt-2 grid items-end gap-2 sm:grid-cols-[2fr_0.7fr_0.9fr_0.8fr_0.9fr_2fr_auto] text-[11px] text-white/45">
+      <label>{it ? "Name" : room ? "Add a room type" : "Add a vehicle"}<input className={inpCls} value={f.name} onChange={set("name")} /></label>
+      <label>{room ? "Sleeps" : "Seats"}<input className={inpCls} value={f.size} onChange={set("size")} /></label>
+      <label>{room ? "$ / night" : "$ / day"}<input className={inpCls} placeholder="to come" value={f.rate} onChange={set("rate")} /></label>
+      <label>{room ? "Allotment" : "Fleet"}{it ? <span className="text-white/30"> · {it.held_peak} held</span> : null}<input className={inpCls} value={f.count} onChange={set("count")} /></label>
+      <label>Source<select className={inpCls} value={f.basis} onChange={set("basis")}>{BASIS_OPTS.map((b) => <option key={b}>{b}</option>)}</select></label>
+      <label>Photo URL<input className={inpCls} value={f.photoUrl} onChange={set("photoUrl")} /></label>
+      <span className="flex items-center gap-2">
+        {it && <label className="flex items-center gap-1"><input type="checkbox" checked={f.active} onChange={set("active")} />On</label>}
+        <button className="min-h-[36px] rounded-lg border border-white/15 px-3 text-[12px] text-white/80 disabled:opacity-40" disabled={!f.name.trim()}
+          onClick={() => save(`/api/admin/cic-packages/catalog/${kind}${it ? `/${it.id}` : ""}`, body)}>{it ? "Save" : "Add"}</button>
+      </span>
+    </div>
+  );
+}
+
+function InsuranceRow({ it, providerId, save }: { it: any | null; providerId: number; save: (url: string, body: any) => void }) {
+  const [f, setF] = useState({ name: it?.name ?? "", daily: dollars(it?.daily_cents), excess: it?.excess ?? "", basis: it?.basis ?? "quoted", note: it?.note ?? "", isDefault: !!it?.is_default, active: it?.active ?? true });
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
+  return (
+    <div className="mt-2 grid items-end gap-2 sm:grid-cols-[1.5fr_0.8fr_1.5fr_0.9fr_2fr_auto] text-[11px] text-white/45">
+      <label>{it ? "Option" : "Add an option"}<input className={inpCls} value={f.name} onChange={set("name")} /></label>
+      <label>$ / vehicle / day<input className={inpCls} placeholder="to come" value={f.daily} onChange={set("daily")} /></label>
+      <label>Excess<input className={inpCls} value={f.excess} onChange={set("excess")} /></label>
+      <label>Source<select className={inpCls} value={f.basis} onChange={set("basis")}>{BASIS_OPTS.map((b) => <option key={b}>{b}</option>)}</select></label>
+      <label>Note<input className={inpCls} value={f.note} onChange={set("note")} /></label>
+      <span className="flex items-center gap-2">
+        <label className="flex items-center gap-1"><input type="checkbox" checked={f.isDefault} onChange={set("isDefault")} />Default</label>
+        {it && <label className="flex items-center gap-1"><input type="checkbox" checked={f.active} onChange={set("active")} />On</label>}
+        <button className="min-h-[36px] rounded-lg border border-white/15 px-3 text-[12px] text-white/80 disabled:opacity-40" disabled={!f.name.trim() || !f.excess.trim()}
+          onClick={() => save(`/api/admin/cic-packages/catalog/insurance${it ? `/${it.id}` : ""}`, { providerId, ...f })}>{it ? "Save" : "Add"}</button>
+      </span>
     </div>
   );
 }

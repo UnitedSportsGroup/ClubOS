@@ -9,7 +9,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Clock, Loader2 } from "lucide-react";
 import { Button, Card, Loading, NotFoundPage, Notice, TeampayShell } from "../teampay/shell";
 import { API, CardPay, Row, api, brand, money, nzDate } from "./common";
-import { TeamDashboard, Welcome, useWelcome } from "./team";
+import { TeamDashboard, useWelcome } from "./team";
+import { Confirmation } from "./confirm";
 
 export default function CicPackageGroupPage() {
   const [, params] = useRoute("/cic-package-group/:token");
@@ -37,12 +38,7 @@ export default function CicPackageGroupPage() {
     setTeamState(age);
   };
 
-  if (welcome && g.status === "held") {
-    return (
-      <Welcome name={g.managerName} depositCents={g.depositCents} expiresAt={g.expiresAt} link={window.location.origin + window.location.pathname} onContinue={dismiss}
-        summary={`${g.clubName}'s ${teams.length} places at the Christchurch International Cup (${ages}) are held for 14 days. One deposit covers them all.`} />
-    );
-  }
+  if (welcome && g.status !== "cancelled") return <Confirmation token={teams[0].token} onContinue={dismiss} />;
 
   const start = async () => {
     setStarting(true); setPayError(null);
@@ -55,35 +51,33 @@ export default function CicPackageGroupPage() {
     <TeampayShell brand={brand} eyebrow={`CIC 2027 · ${teams.length} teams · Club dashboard`} title={g.clubName}>
       <div className="space-y-5">
         {g.status === "cancelled" && <Notice brand={brand} tone="error">One of these teams was cancelled. Email info@cicyouth.com and we'll sort it.</Notice>}
-        {g.status === "expired" && (
-          <Notice brand={brand} tone="warn">
-            This quote's 14-day hold ended on {nzDate(g.expiresAt)} without a deposit. Build your trip again at{" "}
-            <a href="https://packages.cicyouth.com" className="underline">packages.cicyouth.com</a> for today's price.
-          </Notice>
-        )}
-
-        {g.status === "held" && (
+        {g.status === "submitted" && (
           <Card brand={brand} className="p-5 sm:p-6" style={{ borderColor: brand.accent }}>
-            <div className="text-[12px] font-semibold uppercase" style={{ color: brand.accent, letterSpacing: "0.14em" }}>Step 1 · Confirm your places</div>
-            <Row label={`10% deposit today, all ${teams.length} teams`} value={money(g.depositCents)} strong sub="Non-refundable, unless CIC cancels the tournament" />
+            <div className="text-[12px] font-semibold uppercase" style={{ color: (brand as any).accentInk, letterSpacing: "0.14em" }}>Your places are confirmed{g.ref ? ` · ${g.ref}` : ""}</div>
+            <Row label={`10% deposit, all ${teams.length} teams`} value={money(g.depositCents)} strong sub="Non-refundable. Everything else is refunded if a team withdraws." />
             <Row label={`Our invoice for ${ages}`} value={money(g.invoiceCents)} sub="NZD, GST included" />
-            <div className="mt-2 flex items-start gap-2 text-[13px]" style={{ color: brand.mute }}>
-              <Clock size={15} className="mt-0.5 shrink-0" style={{ color: brand.accent }} />
-              <span>Held until <b style={{ color: brand.ink }}>{nzDate(g.expiresAt, true)}</b>. After that the price can change. Each team's balance is then paid in January, March and April.</span>
+            <div className="mt-2 flex items-start gap-2 text-[13px]" style={{ color: g.depositOverdue ? "#C62828" : brand.mute }}>
+              <Clock size={15} className="mt-0.5 shrink-0" />
+              <span>{g.flightsPending ? "Due once Legacy Sport has confirmed your flights. Your rooms and vehicles are held for you."
+                : g.depositOverdue ? <>The deposit was due by <b>{nzDate(g.depositDueOn)}</b>. Please pay it now or talk to us.</>
+                : <>Due by <b style={{ color: brand.ink }}>{nzDate(g.depositDueOn)}</b>. Each team's balance is due by 30 April 2027, in instalments if you like.</>}</span>
             </div>
-            {!paying && (
+            {!paying && !g.flightsPending && (
               <div className="mt-5">
                 <Button brand={brand} className="w-full" onClick={start} disabled={starting}>
-                  {starting && <Loader2 size={16} className="mr-2 animate-spin" />} Pay {money(g.depositCents)} deposit
+                  {starting && <Loader2 size={16} className="mr-2 animate-spin" />} Pay {money(g.depositCents)} deposit by card
                 </Button>
               </div>
             )}
+            <div className="mt-4 rounded-xl p-3 text-[13px]" style={{ background: brand.bg }}>
+              <b>Or by bank transfer</b><br />Christchurch United Football Club Incorporated<br />Account 01-0635-0374823-00 · Reference <b>{g.ref}</b>
+            </div>
           </Card>
         )}
         {g.status === "booked" && (
           <Notice brand={brand} tone="good">
-            <CheckCircle2 size={16} className="mr-1.5 inline" style={{ color: "#34C759" }} />
-            Booked. Deposit paid {nzDate(g.depositPaidAt)}. Pick a team below to set up its squad and send its links.
+            <CheckCircle2 size={16} className="mr-1.5 inline" style={{ color: "#1E8E3E" }} />
+            Deposit paid {nzDate(g.depositPaidAt)}. Pick a team below to set up its squad and send its links.
           </Notice>
         )}
         {payError && <Notice brand={brand} tone="error">{payError}</Notice>}
@@ -106,7 +100,7 @@ export default function CicPackageGroupPage() {
               return (
                 <button key={t.ageGroup} type="button" onClick={() => setTeam(t.ageGroup)} aria-pressed={on} data-testid={`team-${t.ageGroup}`}
                   className="rounded-xl px-3 py-3 text-left" style={{ minHeight: 64, border: `1px solid ${on ? brand.accent : brand.line}`, background: on ? "rgba(201,164,62,0.08)" : brand.card }}>
-                  <div className="text-[16px] font-bold" style={{ color: on ? brand.accent : brand.ink }}>{t.ageGroup}</div>
+                  <div className="text-[16px] font-bold" style={{ color: on ? (brand as any).accentInk : brand.ink }}>{t.ageGroup}</div>
                   <div className="truncate text-[12px]" style={{ color: brand.mute }}>{t.packageName} · {t.dates}</div>
                 </button>
               );

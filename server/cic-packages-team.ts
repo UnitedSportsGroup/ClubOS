@@ -20,9 +20,11 @@ import { sendEmail } from "./email";
 import { driveStorage } from "./drive-storage";
 import * as pk from "./cic-packages";
 import {
-  quote, AGE_GROUPS, PACKAGES, ADD_ONS, RATES, CITIES, BASE_NIGHTS, TOURNAMENT_DAYS, DEPOSIT_RATE,
-  accommodationIn, breakfastIn, fareIn, type QuoteInput, type TripPrices,
+  parentQuote, AGE_GROUPS, PACKAGES, ADD_ONS, DEPOSIT_RATE, leftFor, nightsOf,
+  type QuoteInput, type ParentInput, type Pick, type Catalog,
 } from "@shared/cic-packages-core";
+import { loadCatalog, insertHolds, soldOutMessage } from "./cic-packages-catalog";
+import { confirmation } from "./cic-packages-confirm";
 
 const q = pk.q;
 const { clean, emailOk, nzd, esc, PUBLIC_BASE } = pk;
@@ -40,7 +42,8 @@ function overAge(ageGroup: string, dob: string | null): boolean {
   if (!dob || !n) return false;
   return Number(dob.slice(0, 4)) < TOURNAMENT_YEAR - n;
 }
-const open = (b: any) => !b.cancelled_at && (b.deposit_paid_at || new Date(b.expires_at).getTime() >= Date.now());
+// A submitted booking is a confirmed place: the manager can work on it until it is cancelled.
+const open = (b: any) => !b.cancelled_at;
 
 // ── the manager's dashboard ──────────────────────────────────────────────────
 async function squadRows(bookingId: number) {
@@ -75,14 +78,16 @@ export async function getDashboard(t: string) {
     `SELECT id, name, role, email, phone FROM cic_pkg_officials WHERE booking_id=$1 AND removed_at IS NULL ORDER BY id`, [b.id],
   )).rows;
   const parents = (await q(
-    `SELECT pa.id, pa.name, pa.player_name, pa.adults, pa.total_cents, pa.created_at,
+    `SELECT pa.id, pa.name, pa.player_name, pa.adults, pa.children, pa.total_cents, pa.created_at,
             coalesce((SELECT sum(parent_cents) FROM cic_pkg_payments x WHERE x.parent_id=pa.id AND x.paid_at IS NOT NULL),0)::int AS paid_cents
        FROM cic_pkg_parents pa WHERE pa.booking_id=$1 AND pa.withdrawn_at IS NULL ORDER BY pa.created_at`, [b.id],
-  )).rows.map((p: any) => ({ name: p.name, playerName: p.player_name, adults: p.adults, totalCents: p.total_cents, paidCents: p.paid_cents }));
+  )).rows.map((p: any) => ({ name: p.name, playerName: p.player_name, adults: p.adults, children: p.children, totalCents: p.total_cents, paidCents: p.paid_cents }));
   return {
     ...base, squad, officials, parents, roles: OFFICIAL_ROLES,
     canEdit: open(b),
-    parentsUrl: paid ? `${PUBLIC_BASE}/cic-parents/${b.parents_token}` : null,
+    // Parents can join from the moment a Base or Legacy team submits; Entry has no package to join.
+    parentsUrl: b.package_id !== "entry" && !b.cancelled_at ? `${PUBLIC_BASE}/cic-parents/${b.parents_token}` : null,
+    confirmation: await pk.getConfirmation(t),
     dashboardUrl: `${PUBLIC_BASE}/cic-package/${b.token}`,
     counts: {
       listed: squad.length, registered: squad.filter((p) => p.registered).length,
@@ -316,97 +321,84 @@ export async function setInterest(t: string, body: any) {
 }
 
 // ── parents ──────────────────────────────────────────────────────────────────
+// One link per team (Base and Legacy). Parents see what their child already has,
+// say who is travelling, and may join the same accommodation, meals and
+// experiences. They pay for their own people; their rooms are held like a team's.
 async function bookingByParents(t: string) {
   if (!pk.isToken(t)) return null;
-  const r = await q(`SELECT * FROM cic_pkg_bookings WHERE parents_token=$1 AND deposit_paid_at IS NOT NULL AND cancelled_at IS NULL`, [t]);
+  const r = await q(`SELECT * FROM cic_pkg_bookings WHERE parents_token=$1 AND cancelled_at IS NULL AND package_id <> 'entry'`, [t]);
   return r.rows[0] ?? null;
 }
 
-type ParentChoices = { adults: number; stay: boolean; nights: number; breakfast: boolean; lunch: boolean; addOns: string[]; city: string | null };
+const teamInput = (b: any) => b.input as QuoteInput;
 
-function cleanChoices(raw: any, b: any): ParentChoices {
-  const int = (v: any, lo: number, hi: number, d: number) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
-  const local = b.origin === "chch";
-  const stay = !local && raw?.stay === true;
-  const island = b.origin === "north" || b.origin === "south" ? b.origin : null;
-  const city = island && CITIES.some((c) => c.code === raw?.city && c.island === island) ? String(raw.city) : null;
+function cleanParent(raw: any, b: any, cat: Catalog): ParentInput {
+  const int = (v: any, lo: number, hi: number, d: number) => { const x = Math.round(Number(v)); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
+  let adults = int(raw?.adults, 0, 12, 1);
+  const children = int(raw?.children, 0, 12, 0);
+  if (adults + children === 0) adults = 1;
+  const input = teamInput(b);
+  const provs = new Set(input.rooms.map((r) => cat.rooms.find((x) => x.id === r.id)?.providerId).filter(Boolean));
+  const rooms: Pick[] = [];
+  if (raw?.stay === true) {
+    for (const p of Array.isArray(raw?.rooms) ? raw.rooms.slice(0, 6) : []) {
+      const room = cat.rooms.find((x) => x.id === Math.round(Number(p?.id)));
+      const qty = int(p?.qty, 0, 10, 0);
+      if (!room || room.rate === null || !provs.has(room.providerId) || qty <= 0 || rooms.some((x) => x.id === room.id)) continue;
+      rooms.push({ id: room.id, qty });
+    }
+  }
   return {
-    adults: int(raw?.adults, 1, 12, 1),
-    stay, nights: stay ? int(raw?.nights, 1, 8, b.input?.nights || BASE_NIGHTS) : 0,
-    breakfast: stay && raw?.breakfast === true,
-    lunch: !stay && raw?.lunch === true,
-    addOns: ADD_ONS.filter((a) => Array.isArray(raw?.addOns) && raw.addOns.includes(a.id)).map((a) => a.id),
-    city,
+    adults, children, rooms,
+    meals: raw?.meals === true,
+    addOns: (input.addOns ?? []).filter((id) => Array.isArray(raw?.addOns) && raw.addOns.includes(id)),
   };
 }
 
-/**
- * One adult's price is the engine's `perAdult` for the team's own dates, on a
- * dummy one-player team (perAdult carries none of the team's costs). Flights are
- * never on our invoice: the family books them, and we only show the fare we found.
- */
-function priceParents(b: any, ch: ParentChoices, tp: TripPrices) {
-  const input: QuoteInput = {
-    origin: b.origin, pkg: ch.stay ? "base" : "entry", age: b.age_group, players: 1, staff: 0, adults: 1,
-    nights: ch.nights, vans: 0, breakfast: ch.breakfast, entryMarquee: false, entryLunch: ch.lunch,
-    addOns: ch.addOns, flights: false,
-  };
-  const r = quote(input, tp);
-  const perAdultCents = Math.round(r.perAdult * 100);
-  const n = ch.adults;
-  const each = (dollars: number) => Math.round(dollars * 100);
-  const onRequest = [...r.onRequest];
-  const lines: { label: string; detail: string; amountCents: number }[] = [];
-  if (ch.stay) {
-    const acc = accommodationIn(tp, b.age_group), bf = breakfastIn(tp, b.age_group);
-    if (acc.amount === null) onRequest.push("Accommodation");
-    lines.push({ label: "Accommodation", detail: `Drifter Christchurch, near the team · ${ch.nights} night${ch.nights > 1 ? "s" : ""} · 4 to a room`, amountCents: each((acc.amount ?? 0) * ch.nights) * n });
-    const meals = (ch.breakfast ? (bf.amount ?? 0) * ch.nights : 0) + (RATES.lunch.amount ?? 0) * TOURNAMENT_DAYS + (RATES.dinner.amount ?? 0) * ch.nights;
-    lines.push({ label: "Meals", detail: `Victoria Foods · ${ch.breakfast ? `${ch.nights} breakfasts, ` : ""}${TOURNAMENT_DAYS} lunches, ${ch.nights} dinners each`, amountCents: each(meals) * n });
-  } else if (ch.lunch) {
-    lines.push({ label: "Lunch at the ground", detail: `Victoria Foods · ${TOURNAMENT_DAYS} game days`, amountCents: each((RATES.lunch.amount ?? 0) * TOURNAMENT_DAYS) * n });
-  }
-  for (const a of ADD_ONS.filter((x) => ch.addOns.includes(x.id))) {
-    if (a.child.amount === null || a.adult.amount === null) continue; // on request, as the engine treats it
-    lines.push({ label: a.name, detail: `${a.partner} · ${nzd(each(a.adult.amount))} each`, amountCents: each(a.adult.amount) * n });
-  }
-  const totalCents = perAdultCents * n;
-  // The lines only EXPLAIN the engine's figure. If they ever stop adding up to it, show the figure alone.
-  const explained = lines.reduce((s, l) => s + l.amountCents, 0);
-  const drift = totalCents - explained;
-  let shown = lines;
-  if (lines.length && Math.abs(drift) <= n * lines.length) lines[lines.length - 1].amountCents += drift; // rounding only
-  else if (drift !== 0) shown = totalCents > 0 ? [{ label: "Your trip", detail: `${n} adult${n > 1 ? "s" : ""}`, amountCents: totalCents }] : [];
-  const fare = ch.city ? fareIn(tp, b.age_group, ch.city) : null;
-  return {
-    perAdultCents, totalCents, lines: shown, onRequest,
-    depositCents: Math.round(totalCents * DEPOSIT_RATE),
-    fare: fare ? { cheapestCents: each(fare.cheapest), airline: fare.cheapestAirline, city: CITIES.find((c) => c.code === ch.city)?.name ?? ch.city } : null,
-  };
+/** What the child already has through the club, in words. */
+async function childPlace(b: any, cat: Catalog) {
+  const c = confirmation([b], cat, { dashboardUrl: "" });
+  return { perPlayerCents: b.per_player_cents, included: c.teams[0].included };
 }
 
 export async function getParentsJoin(t: string) {
   const b = await bookingByParents(t);
   if (!b) return null;
-  const island = b.origin === "north" || b.origin === "south" ? b.origin : null;
-  const defaults = cleanChoices({ adults: 2, stay: b.origin !== "chch", nights: b.input?.nights || BASE_NIGHTS, breakfast: true, addOns: [] }, b);
+  const cat = await loadCatalog(b.organization_id);
+  const input = teamInput(b);
+  const nights = nightsOf(input.checkin, input.checkout);
+  const provs = Array.from(new Set(input.rooms.map((r) => cat.rooms.find((x) => x.id === r.id)?.providerId).filter(Boolean))) as number[];
+  const rooms = cat.rooms.filter((r) => provs.includes(r.providerId) && r.rate !== null).map((r) => ({
+    id: r.id, name: r.name, sleeps: r.sleeps, rate: r.rate, photo: r.photo,
+    provider: cat.providers.find((p) => p.id === r.providerId)?.name ?? "", left: leftFor(cat, "room", r.id, nights),
+  }));
+  const place = await childPlace(b, cat);
   return {
-    clubName: b.club_name, teamName: b.team_name, ageGroup: b.age_group, dates: dates(b.age_group),
-    local: b.origin === "chch", overseas: b.origin === "overseas",
-    cities: island ? CITIES.filter((c) => c.island === island).map((c) => ({ code: c.code, name: c.name })) : [],
-    addOns: ADD_ONS.map((a) => ({
-      id: a.id, name: a.name, blurb: a.blurb,
-      adultCents: a.child.amount === null || a.adult.amount === null ? null : Math.round(a.adult.amount * 100),
+    clubName: b.club_name, teamName: b.team_name, ageGroup: b.age_group,
+    dates: AGE_GROUPS.find((a) => a.id === b.age_group)?.dates ?? "",
+    packageName: PACKAGES[b.package_id as keyof typeof PACKAGES]?.name ?? b.package_id,
+    checkin: input.checkin, checkout: input.checkout, nights: nights.length,
+    child: place, rooms,
+    providers: provs.map((id) => cat.providers.find((p) => p.id === id)).filter(Boolean),
+    addOns: ADD_ONS.filter((a) => (input.addOns ?? []).includes(a.id)).map((a) => ({
+      id: a.id, name: a.name, blurb: a.blurb, photo: a.photo,
+      adult: a.adult.amount, child: a.child.amount,
     })),
-    defaults, quote: priceParents(b, defaults, await pk.tripPrices()),
   };
+}
+
+function priceParent(b: any, p: ParentInput, cat: Catalog) {
+  const input = teamInput(b);
+  return parentQuote({ pkg: input.pkg, age: input.age, checkin: input.checkin, checkout: input.checkout }, p, cat);
 }
 
 export async function quoteParents(t: string, body: any) {
   const b = await bookingByParents(t);
   if (!b) return { error: "not_found" as const };
-  const ch = cleanChoices(body?.choices, b);
-  return { choices: ch, ...priceParents(b, ch, await pk.tripPrices()) };
+  const cat = await loadCatalog(b.organization_id);
+  const ch = cleanParent(body?.choices, b, cat);
+  const r = priceParent(b, ch, cat);
+  return { choices: ch, ...r, totalCents: Math.round(r.total * 100) };
 }
 
 export async function registerParent(t: string, body: any) {
@@ -418,21 +410,33 @@ export async function registerParent(t: string, body: any) {
   if (!name) return { error: "Please add your name." };
   if (!emailOk(email)) return { error: "Please check your email address." };
   if (phone.replace(/\D/g, "").length < 6) return { error: "Please add a mobile number." };
-  const ch = cleanChoices(body?.choices, b);
-  const m = priceParents(b, ch, await pk.tripPrices());
+  const cat = await loadCatalog(b.organization_id);
+  const ch = cleanParent(body?.choices, b, cat);
+  const r = priceParent(b, ch, cat);
+  if (r.soldOut.length) return { error: `Sorry, ${r.soldOut[0]} is full for those nights. Choose another room, or email info@cicyouth.com.` };
+  if (ch.rooms.length && r.bedsShort > 0) return { error: `Those rooms sleep ${r.beds}, and you're ${r.people}. Add another room.` };
   const pt = pk.token();
+  const input = teamInput(b);
+  const db = await pool.connect();
   try {
-    await q(
-      `INSERT INTO cic_pkg_parents (booking_id, token, name, email, phone, player_name, adults, choices, lines, per_adult_cents, total_cents, on_request)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12)`,
-      [b.id, pt, name, email, phone, clean(body?.playerName, 120) || null, ch.adults, JSON.stringify(ch), JSON.stringify(m.lines), m.perAdultCents, m.totalCents, m.onRequest],
-    );
+    await db.query("BEGIN");
+    const pa = (await db.query(
+      `INSERT INTO cic_pkg_parents (booking_id, token, name, email, phone, player_name, adults, children, choices, lines, per_adult_cents, total_cents, on_request)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,0,$11,$12) RETURNING id`,
+      [b.id, pt, name, email, phone, clean(body?.playerName, 120) || null, ch.adults, ch.children, JSON.stringify(ch),
+       JSON.stringify(r.lines.map((l) => ({ ...l, amountCents: l.amount === null ? null : Math.round(l.amount * 100) }))), Math.round(r.total * 100), r.onRequest],
+    )).rows[0];
+    if (ch.rooms.length) await insertHolds(db, b.id, { checkin: input.checkin, checkout: input.checkout, rooms: ch.rooms, vehicles: [] }, pa.id);
+    await db.query("COMMIT");
   } catch (e: any) {
+    await db.query("ROLLBACK").catch(() => {});
     if (String(e?.message).includes("cic_pkg_parents_full")) return { error: "This team's parents list is full. Email info@cicyouth.com and we'll add you." };
+    const msg = await soldOutMessage(e);
+    if (msg) return { error: msg };
     throw e;
-  }
+  } finally { db.release(); }
   const page = `${PUBLIC_BASE}/cic-parent/${pt}`;
-  await sendEmail({
+  if (!pk.rateLimited(`parent-mail:${email}`, 4)) await sendEmail({
     to: email, from: pk.FROM, replyTo: pk.STAFF_TO,
     subject: `Your CIC 2027 trip with ${b.club_name} ${b.age_group}`,
     html: `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#111">
@@ -449,7 +453,7 @@ async function parentByToken(t: string) {
   if (!pk.isToken(t)) return null;
   const pa = (await q(`SELECT * FROM cic_pkg_parents WHERE token=$1 AND withdrawn_at IS NULL`, [t])).rows[0];
   if (!pa) return null;
-  const b = (await q(`SELECT * FROM cic_pkg_bookings WHERE id=$1 AND cancelled_at IS NULL AND deposit_paid_at IS NOT NULL`, [pa.booking_id])).rows[0];
+  const b = (await q(`SELECT * FROM cic_pkg_bookings WHERE id=$1 AND cancelled_at IS NULL`, [pa.booking_id])).rows[0];
   return b ? { parent: pa, booking: b } : null;
 }
 async function parentPaid(parentId: number) {
@@ -465,9 +469,11 @@ export async function getParent(t: string) {
   const bought = (await q(
     `SELECT items FROM cic_pkg_payments WHERE parent_id=$1 AND paid_at IS NOT NULL AND extras_cents > 0 ORDER BY paid_at`, [pa.id],
   )).rows.flatMap((r: any) => r.items ?? []);
+  const cat = await loadCatalog(b.organization_id);
   return {
-    name: pa.name, playerName: pa.player_name, adults: pa.adults,
+    name: pa.name, playerName: pa.player_name, adults: pa.adults, children: pa.children,
     clubName: b.club_name, teamName: b.team_name, ageGroup: b.age_group, dates: dates(b.age_group),
+    child: await childPlace(b, cat),
     lines: pa.lines, onRequest: pa.on_request ?? [], perAdultCents: pa.per_adult_cents,
     totalCents: pa.total_cents, paidCents: paid, owingCents: owing,
     // 10% holds it, the same rule as the team; offered only before anything is paid.
@@ -532,11 +538,18 @@ export async function adminMore(orgId: number, bookingId: number) {
   )).rows.map((p: any) => ({ ...p, over_age: overAge(b.age_group, p.dob), doc_label: p.doc_type ? DOC_LABEL[p.doc_type] : null }));
   const officials = (await q(`SELECT id, name, role, email, phone FROM cic_pkg_officials WHERE booking_id=$1 AND removed_at IS NULL ORDER BY id`, [b.id])).rows;
   const parents = (await q(
-    `SELECT pa.id, pa.name, pa.email, pa.phone, pa.player_name, pa.adults, pa.lines, pa.on_request, pa.total_cents, pa.created_at,
+    `SELECT pa.id, pa.name, pa.email, pa.phone, pa.player_name, pa.adults, pa.children, pa.lines, pa.on_request, pa.total_cents, pa.created_at,
             coalesce((SELECT sum(parent_cents) FROM cic_pkg_payments x WHERE x.parent_id=pa.id AND x.paid_at IS NOT NULL),0)::int AS paid_cents
        FROM cic_pkg_parents pa WHERE pa.booking_id=$1 AND pa.withdrawn_at IS NULL ORDER BY pa.created_at`, [b.id],
   )).rows;
-  return { squad, officials, parents, parentsUrl: b.deposit_paid_at ? `${PUBLIC_BASE}/cic-parents/${b.parents_token}` : null };
+  const holds = (await q(
+    `SELECT h.kind, h.qty, h.start_date::text AS start, h.end_date::text AS "end", h.released_at, h.parent_id,
+            coalesce(rp.name, vp.name) AS provider, coalesce(r.name, v.name) AS item
+       FROM cic_pkg_holds h
+       LEFT JOIN cic_pkg_rooms r ON r.id=h.room_id LEFT JOIN cic_pkg_providers rp ON rp.id=r.provider_id
+       LEFT JOIN cic_pkg_vehicles v ON v.id=h.vehicle_id LEFT JOIN cic_pkg_providers vp ON vp.id=v.provider_id
+      WHERE h.booking_id=$1 ORDER BY h.released_at NULLS FIRST, h.id`, [b.id])).rows;
+  return { squad, officials, parents, holds, parentsUrl: b.package_id !== "entry" && !b.cancelled_at ? `${PUBLIC_BASE}/cic-parents/${b.parents_token}` : null };
 }
 
 /** Who has asked to be told about add-ons that have no price yet. */

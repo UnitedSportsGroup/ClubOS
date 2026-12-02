@@ -8,7 +8,13 @@ import { Check, Copy, Loader2, Lock, Lock as LockIcon, MessageCircle, Minus, Plu
 import { brandFor } from "@shared/teampay";
 import { Button, Card, Notice, Select } from "../teampay/shell";
 
-export const brand = brandFor("cic");
+// The light CIC look for the package pages: bone ground, white cards, CIC gold
+// for fills (ink on gold), a deeper gold for gold TEXT so it stays readable.
+export const brand = {
+  ...brandFor("cic"),
+  bg: "#F4F2EA", ink: "#141511", card: "#FFFFFF", line: "#E2DED0", mute: "#5E5D55",
+  accent: "#C9A43E", onAccent: "#141511", accentInk: "#8A6A12",
+};
 /** $1,700.00 — with the thousands comma (Team Pay's money() has none). */
 export const money = (cents: number | null | undefined) =>
   cents == null ? "—" : "$" + (cents / 100).toLocaleString("en-NZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -41,10 +47,10 @@ export function CardPay({ clientSecret, amountCents, confirmUrl, paymentId, onPa
     <Elements stripe={stripePromise} options={{
       clientSecret,
       appearance: {
-        theme: "night",
+        theme: "stripe",
         variables: {
           colorPrimary: brand.accent, colorBackground: brand.bg, colorText: brand.ink,
-          colorTextPlaceholder: brand.mute, colorDanger: "#FF6961",
+          colorTextPlaceholder: brand.mute, colorDanger: "#C62828",
           fontFamily: "Inter, system-ui, sans-serif", borderRadius: "10px",
         },
       },

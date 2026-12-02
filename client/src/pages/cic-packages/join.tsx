@@ -36,7 +36,7 @@ export function DetailsForm({ initial, submitLabel, onSubmit }: { initial?: Part
           <Field brand={brand} label="Player's last name"><input style={inp} value={f.lastName} onChange={set("lastName")} autoComplete="off" required /></Field>
         </div>
         <Field brand={brand} label="Player's date of birth" hint="As it reads on their birth certificate or passport.">
-          <DobInput value={f.dateOfBirth} onChange={set("dateOfBirth")} tone="dark" unstyled inputStyle={inp} labelStyle={{ color: brand.mute, fontSize: 12 }} />
+          <DobInput value={f.dateOfBirth} onChange={set("dateOfBirth")} tone="light" unstyled inputStyle={inp} labelStyle={{ color: brand.mute, fontSize: 12 }} />
         </Field>
         <Field brand={brand} label="Parent or guardian"><input style={inp} value={f.guardianName} onChange={set("guardianName")} autoComplete="name" required /></Field>
         <div className="grid gap-4 sm:grid-cols-2">

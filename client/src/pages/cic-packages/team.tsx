@@ -13,11 +13,13 @@ import {
 } from "lucide-react";
 import { Button, Card, Field, Loading, NotFoundPage, Notice, Progress, Select, TeampayShell, inputStyle } from "../teampay/shell";
 import { API, CardPay, Row, ShareLink, Tabs, api, brand, money, nzDate, useHashTab } from "./common";
+import { Confirmation } from "./confirm";
 
 type Kind = "deposit" | "instalment" | "balance";
 const TABS = ["overview", "squad", "parents", "trip"] as const;
 type Tab = (typeof TABS)[number];
-const GREEN = "#34C759", AMBER = "#FF9F0A", RED = "#FF6961";
+const GREEN = "#1E8E3E", AMBER = "#A85F00", RED = "#C62828";
+const INK2 = (brand as any).accentInk as string;
 
 /** The screen a manager lands on the moment the form is sent. */
 export function Welcome({ name, summary, depositCents, expiresAt, link, onContinue }: {
@@ -81,12 +83,7 @@ export default function CicPackageTeamPage() {
   if (isLoading) return <TeampayShell brand={brand}><Loading brand={brand} /></TeampayShell>;
   if ((error as any)?.notFound || !data) return <NotFoundPage brand={brand} />;
   const b = data;
-  if (welcome && b.status === "held") {
-    return (
-      <Welcome name={b.managerName} depositCents={b.depositCents} expiresAt={b.expiresAt} link={b.groupUrl ?? b.dashboardUrl} onContinue={dismiss}
-        summary={`${b.clubName}'s ${b.ageGroup} place at the Christchurch International Cup (${b.packageName}, ${b.dates} 2027) is held for 14 days.`} />
-    );
-  }
+  if (welcome && b.status !== "cancelled") return <Confirmation token={token} onContinue={dismiss} />;
   return (
     <TeampayShell brand={brand} eyebrow={`CIC 2027 · ${b.packageName} · ${b.ageGroup} · Team dashboard`} title={b.teamName || b.clubName}>
       {b.groupUrl && (
@@ -105,31 +102,21 @@ export function TeamDashboard({ token, embedded }: { token: string; embedded?: b
   const [tab, setTab] = useHashTab<Tab>(TABS, "overview");
   if (isLoading || !data) return <Loading brand={brand} />;
   const b = data;
-  const booked = b.status === "booked";
+  const entry = b.packageId === "entry";
   return (
     <div className="space-y-5">
       {b.status === "cancelled" && <Notice brand={brand} tone="error">This booking was cancelled. If that's a surprise, email info@cicyouth.com.</Notice>}
-      {b.status === "expired" && (
-        <Notice brand={brand} tone="warn">
-          This quote's 14-day hold ended on {nzDate(b.expiresAt)} without a deposit. Build your trip again at{" "}
-          <a href="https://packages.cicyouth.com" className="underline">packages.cicyouth.com</a> for today's price.
-        </Notice>
-      )}
       <Tabs value={tab} onChange={setTab} tabs={[
         { id: "overview", label: "Overview" },
         { id: "squad", label: "Squad", badge: `${b.counts.listed}/${b.players}` },
-        { id: "parents", label: "Parents", badge: b.parents.length ? String(b.parents.length) : undefined },
+        ...(entry ? [] : [{ id: "parents" as const, label: "Parents", badge: b.parents.length ? String(b.parents.length) : undefined }]),
         { id: "trip", label: "Trip" },
       ]} />
       {tab === "overview" && <Overview b={b} token={token} embedded={embedded} refetch={refetch} go={setTab} />}
       {tab === "squad" && <Squad b={b} token={token} refetch={refetch} />}
-      {tab === "parents" && <Parents b={b} />}
+      {tab === "parents" && !entry && <Parents b={b} />}
       {tab === "trip" && <Trip b={b} />}
-      {!booked && tab !== "overview" && b.status === "held" && (
-        <p className="text-center text-[13px]" style={{ color: brand.mute }}>
-          Your links switch on when the deposit is paid. <button type="button" className="underline" onClick={() => setTab("overview")}>Pay the deposit</button>
-        </p>
-      )}
+
       <p className="text-center text-[12px]" style={{ color: brand.mute }}>
         Keep this page's link: it's your dashboard. Questions: info@cicyouth.com
       </p>
@@ -149,23 +136,29 @@ function Overview({ b, token, embedded, refetch, go }: { b: any; token: string; 
     setStarting(null);
   };
   const pct = b.invoiceCents ? Math.round((b.paidTowardCents / b.invoiceCents) * 100) : 0;
-  const booked = b.status === "booked";
+  const booked = b.status === "booked" || b.status === "paid";
+  const submitted = b.status === "submitted";
+  const flightsWait = b.packageId === "legacy" && b.flightsStatus === "requested";
   const todo: { done: boolean; label: string; sub: string; tab: Tab }[] = [
     { done: b.counts.listed >= b.players, label: "List your squad", sub: `${b.counts.listed} of ${b.players} players listed`, tab: "squad" },
     { done: b.officials.length > 0, label: "Add your team officials", sub: b.officials.length ? `${b.officials.length} added` : "Coaches, manager, physio", tab: "squad" },
     { done: b.counts.registered >= b.players, label: "Players registered", sub: booked ? `${b.counts.registered} of ${b.players} · send the players' link` : "Send the players' link once the deposit is paid", tab: "squad" },
     { done: b.counts.proof >= b.players, label: "Proof of birth", sub: `${b.counts.proof} of ${b.players} uploaded`, tab: "squad" },
-    { done: b.parents.length > 0, label: "Parents travelling", sub: b.parents.length ? `${b.parents.length} famil${b.parents.length > 1 ? "ies" : "y"} added` : booked ? "Send the parents' link" : "Send the parents' link once the deposit is paid", tab: "parents" },
+    ...(b.packageId === "entry" ? [] : [{ done: b.parents.length > 0, label: "Parents travelling", sub: b.parents.length ? `${b.parents.length} famil${b.parents.length > 1 ? "ies" : "y"} added` : "Send the parents' link to your families", tab: "parents" as Tab }]),
   ];
   return (
     <>
-      {b.status === "held" && (
+      {submitted && (
         <Card brand={brand} className="p-5 sm:p-6" style={{ borderColor: brand.accent }}>
-          <div className="text-[12px] font-semibold uppercase" style={{ color: brand.accent, letterSpacing: "0.14em" }}>Step 1 · Confirm your place</div>
-          <Row label="10% deposit today" value={money(b.depositCents)} strong sub="Non-refundable, unless CIC cancels the tournament" />
-          <div className="mt-2 flex items-start gap-2 text-[13px]" style={{ color: brand.mute }}>
-            <Clock size={15} className="mt-0.5 shrink-0" style={{ color: brand.accent }} />
-            <span>Held until <b style={{ color: brand.ink }}>{nzDate(b.expiresAt, true)}</b>. After that the price can change.</span>
+          <div className="text-[12px] font-semibold uppercase" style={{ color: INK2, letterSpacing: "0.14em" }}>Your place is confirmed · {b.ref}</div>
+          <Row label="10% deposit" value={money(b.depositCents)} strong sub="Non-refundable. Everything else is refunded if your team withdraws." />
+          <div className="mt-2 flex items-start gap-2 text-[13px]" style={{ color: b.depositOverdue ? RED : brand.mute }}>
+            <Clock size={15} className="mt-0.5 shrink-0" style={{ color: b.depositOverdue ? RED : INK2 }} />
+            <span>
+              {flightsWait ? "Due once Legacy Sport has confirmed your flights. Your rooms and vehicles are held for you."
+                : b.depositOverdue ? <>The deposit was due by <b>{nzDate(b.depositDueOn)}</b>. Please pay it now or talk to us.</>
+                : <>Due by <b style={{ color: brand.ink }}>{nzDate(b.depositDueOn)}</b>. Pay by card now, or by bank transfer.</>}
+            </span>
           </div>
           <div className="mt-3 grid grid-cols-3 gap-2">
             {b.schedule.map((s: any, i: number) => (
@@ -175,20 +168,23 @@ function Overview({ b, token, embedded, refetch, go }: { b: any; token: string; 
               </div>
             ))}
           </div>
-          {b.groupUrl && !embedded && (
+          {!flightsWait && b.groupUrl && !embedded && (
             <div className="mt-5">
               <a href={b.groupUrl}><Button brand={brand} className="w-full">Pay the deposit for all your teams</Button></a>
               <p className="mt-2 text-center text-[12px]" style={{ color: brand.mute }}>This team was booked with your other age groups, so one deposit covers them all.</p>
             </div>
           )}
-          {b.groupUrl && embedded && <p className="mt-4 text-[13px]" style={{ color: brand.mute }}>One deposit covers all your teams. It's at the top of this page.</p>}
-          {!paying && !b.groupUrl && (
+          {!flightsWait && b.groupUrl && embedded && <p className="mt-4 text-[13px]" style={{ color: brand.mute }}>One deposit covers all your teams. It's at the top of this page.</p>}
+          {!flightsWait && !paying && !b.groupUrl && (
             <div className="mt-5">
               <Button brand={brand} className="w-full" onClick={() => start("deposit")} disabled={starting !== null}>
-                {starting === "deposit" && <Loader2 size={16} className="mr-2 animate-spin" />} Pay {money(b.depositCents)} deposit
+                {starting === "deposit" && <Loader2 size={16} className="mr-2 animate-spin" />} Pay {money(b.depositCents)} deposit by card
               </Button>
             </div>
           )}
+          <div className="mt-4 rounded-xl p-3 text-[13px]" style={{ background: brand.bg }}>
+            <b>Or by bank transfer</b><br />Christchurch United Football Club Incorporated<br />Account 01-0635-0374823-00 · Reference <b>{b.ref}</b>
+          </div>
         </Card>
       )}
 
@@ -204,7 +200,7 @@ function Overview({ b, token, embedded, refetch, go }: { b: any; token: string; 
         </div>
       )}
 
-      {(b.status === "held" || booked) && (
+      {(submitted || booked) && (
         <Card brand={brand} className="p-5 sm:p-6">
           <div className="text-[15px] font-semibold">Your to-do list</div>
           <div className="mt-2 divide-y" style={{ borderColor: brand.line }}>
@@ -463,19 +459,18 @@ function Trip({ b }: { b: any }) {
   return (
     <Card brand={brand} className="p-5 sm:p-6">
       <div className="text-[13px]" style={{ color: brand.mute }}>
-        {b.clubName} · {b.origin} · plays {b.dates} 2027 · {b.players} players, {b.staff} staff{b.nights ? ` · ${b.nights} nights` : ""}
+        {b.clubName} · {b.origin} · plays {b.dates} 2027 · {b.players} players, {b.staff} staff{b.checkin ? ` · stays ${nzDate(b.checkin)} to ${nzDate(b.checkout)}` : ""}
       </div>
       <div className="mt-3 divide-y" style={{ borderColor: brand.line }}>
         {(b.lines || []).map((l: any) => (
           <div key={l.label} className="flex justify-between gap-3 py-2 text-[14px]" style={{ borderColor: brand.line }}>
             <span className="min-w-0">{l.label}<span className="block text-[12px]" style={{ color: brand.mute }}>{l.detail}</span></span>
-            <span className="shrink-0 tabular-nums">{l.amount === null ? "TBC" : money(Math.round(l.amount * 100))}</span>
+            <span className="shrink-0 tabular-nums">{l.amount === null ? (l.group === "travel" ? "Legacy Sport" : "To come") : money(Math.round(l.amount * 100))}</span>
           </div>
         ))}
       </div>
       <div className="mt-3 border-t pt-3" style={{ borderColor: brand.line }}>
         <Row label="Per player" value={money(b.perPlayerCents)} />
-        {b.flightsCents > 0 && <Row label="Flights (you book these)" value={money(b.flightsCents)} />}
         <Row label="Our invoice" value={money(b.invoiceCents)} strong sub="NZD, GST included" />
       </div>
     </Card>

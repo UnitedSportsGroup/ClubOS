@@ -11,12 +11,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useRoute } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, CheckCircle2, Loader2, Plane } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Loader2 } from "lucide-react";
 import { Button, Card, Field, Loading, NotFoundPage, Notice, TeampayShell, inputStyle } from "../teampay/shell";
 import { API, CardPay, ExtrasPicker, Row, Stepper, Toggle, api, brand, money, picksBody, picksTotal, useStepParam, type Pick } from "./common";
 
 const STEPS = ["who", "stay", "experiences", "details"] as const;
 const PARENT_CATS = ["promo", "merch", "video", "photo", "design"];
+const ink2 = (brand as any).accentInk as string;
+const cents = (dollars: number | null) => (dollars === null ? null : Math.round(dollars * 100));
 
 export default function CicPackageParentsPage() {
   const [, params] = useRoute("/cic-parents/:token");
@@ -25,17 +27,16 @@ export default function CicPackageParentsPage() {
     queryKey: ["cic-pkg-parents", token], queryFn: () => api(`${API}/parents/${token}`), retry: false,
   });
   const [step, setStep] = useStepParam();
-  const [ch, setCh] = useState<any>(null);
-  const [quote, setQuote] = useState<any>(null);
+  const [ch, setCh] = useState<any>({ adults: 1, children: 0, stay: false, rooms: [], meals: false, addOns: [] });
+  const [quote, setQuote] = useState<any>({ lines: [], totalCents: 0, onRequest: [], soldOut: [], beds: 0, bedsShort: 0, people: 1 });
   const [f, setF] = useState({ name: "", email: "", phone: "", playerName: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const seq = useRef(0);
 
-  useEffect(() => { if (data && !ch) { setCh(data.defaults); setQuote(data.quote); } }, [data, ch]);
   // Every change is priced again by the server; a slow answer never overwrites a newer one.
   useEffect(() => {
-    if (!ch || !data) return;
+    if (!data) return;
     const mine = ++seq.current;
     const t = setTimeout(() => {
       api(`${API}/parents/${token}/quote`, { method: "POST", body: JSON.stringify({ choices: ch }) })
@@ -46,13 +47,17 @@ export default function CicPackageParentsPage() {
 
   if (isLoading) return <TeampayShell brand={brand}><Loading brand={brand} /></TeampayShell>;
   if ((error as any)?.notFound || !data) return <NotFoundPage brand={brand} />;
-  if (!ch || !quote) return <TeampayShell brand={brand}><Loading brand={brand} /></TeampayShell>;
   const j = data;
   const current = (STEPS as readonly string[]).includes(step || "") ? (step as (typeof STEPS)[number]) : "who";
   const idx = STEPS.indexOf(current);
   const set = (patch: any) => setCh({ ...ch, ...patch });
   const inp = inputStyle(brand);
   const ready = f.name.trim() && /.+@.+\..+/.test(f.email) && f.phone.trim().length >= 6;
+  const people = ch.adults + ch.children;
+  const qtyOf = (id: number) => (ch.rooms as any[]).find((r) => r.id === id)?.qty ?? 0;
+  const setRoom = (id: number, qty: number) => set({ rooms: [...(ch.rooms as any[]).filter((r) => r.id !== id), ...(qty > 0 ? [{ id, qty }] : [])] });
+  const who = `${ch.adults} adult${ch.adults === 1 ? "" : "s"}${ch.children ? ` + ${ch.children} child${ch.children === 1 ? "" : "ren"}` : ""}`;
+  const stayShort = ch.stay && quote.bedsShort > 0;
 
   const submit = async () => {
     if (!ready || busy) return;
@@ -80,61 +85,77 @@ export default function CicPackageParentsPage() {
 
         {current === "who" && (
           <>
-            <p className="text-[14px] leading-relaxed" style={{ color: brand.mute }}>
-              The team's package covers the players and coaches. Choose what you'd like for yourselves, see your own price, and we'll add you to the team's booking.
-            </p>
+            <Card brand={brand} className="p-5 sm:p-6" data-testid="child-place">
+              <div className="text-[12px] font-semibold uppercase" style={{ color: ink2, letterSpacing: "0.14em" }}>Your child's place</div>
+              <p className="mt-2 text-[15px] leading-relaxed">
+                Your child's place costs <b>{money(j.child.perPlayerCents)}</b> through the club ({j.packageName} package) and includes:
+              </p>
+              <ul className="mt-2 space-y-1.5">
+                {(j.child.included as string[]).map((x) => (
+                  <li key={x} className="flex gap-2 text-[14px]"><CheckCircle2 size={16} className="mt-0.5 shrink-0" style={{ color: ink2 }} />{x}</li>
+                ))}
+              </ul>
+              <p className="mt-3 text-[13px]" style={{ color: brand.mute }}>You pay that to your club, not here. This page is for the family and friends travelling with you.</p>
+            </Card>
             <Card brand={brand} className="p-5 sm:p-6">
-              <h2 className="text-[22px]" style={{ fontFamily: brand.fontHeading, fontWeight: 700 }}>Who's coming?</h2>
-              <Stepper label="Adults" hint="Parents, grandparents, family" value={ch.adults} min={1} max={12} onChange={(v) => set({ adults: v })} />
-              <Field brand={brand} label="Whose family are you?" hint="Your player's name, so the manager knows who you're with. Optional.">
+              <h2 className="text-[22px]" style={{ fontFamily: brand.fontHeading, fontWeight: 700 }}>Who's travelling with you?</h2>
+              <p className="mt-1 text-[13px]" style={{ color: brand.mute }}>Parents, guardians, siblings, family and friends. Not your player: they're already in the team's package.</p>
+              <Stepper label="Adults" hint="16 and over" value={ch.adults} min={0} max={12} onChange={(v) => set({ adults: v, ...(v + ch.children === 0 ? { children: 1 } : {}) })} />
+              <Stepper label="Children" hint="Under 16" value={ch.children} min={0} max={12} onChange={(v) => set({ children: v, ...(ch.adults + v === 0 ? { adults: 1 } : {}) })} />
+              <Field brand={brand} label="Your player's name" hint="So the manager knows who you're with.">
                 <input style={inp} value={f.playerName} onChange={(e) => setF({ ...f, playerName: e.target.value })} />
               </Field>
+              <p className="mt-3 text-[12px]" style={{ color: brand.mute }}>Children in two age groups? Fill this in once for each child, using each team's own link.</p>
             </Card>
           </>
         )}
 
         {current === "stay" && (
           <Card brand={brand} className="space-y-3 p-5 sm:p-6">
-            <h2 className="text-[22px]" style={{ fontFamily: brand.fontHeading, fontWeight: 700 }}>{j.local ? "On game days" : "Stay near the team?"}</h2>
-            {j.local ? (
-              <Toggle label="Lunch at the ground" hint="Victoria Foods, each of the three game days" on={ch.lunch} onChange={(v) => set({ lunch: v })} />
+            <h2 className="text-[22px]" style={{ fontFamily: brand.fontHeading, fontWeight: 700 }}>Join the team's package?</h2>
+            <p className="text-[13px]" style={{ color: brand.mute }}>The team stays {j.checkin ? `from ${longDay(j.checkin)} to ${longDay(j.checkout)}` : "near the ground"}. You can stay where they are and eat with them, or sort your own.</p>
+            {j.rooms.length > 0 ? (
+              <Toggle label="Stay where the team stays" hint={(j.providers as any[]).map((p) => p.name).join(", ")} on={ch.stay} onChange={(v) => set({ stay: v, rooms: v ? ch.rooms : [] })} />
             ) : (
-              <>
-                <Toggle label="Accommodation and meals" hint="Drifter Christchurch, near the team, with Victoria Foods lunches and dinners" on={ch.stay} onChange={(v) => set({ stay: v, lunch: false })} />
-                {ch.stay && <Stepper label="Nights" hint={`The team plays ${j.dates}`} value={ch.nights} min={1} max={8} onChange={(v) => set({ nights: v })} />}
-                {ch.stay && <Toggle label="Breakfast" on={ch.breakfast} onChange={(v) => set({ breakfast: v })} />}
-                {!ch.stay && <Toggle label="Lunch at the ground" hint="Victoria Foods, each of the three game days" on={ch.lunch} onChange={(v) => set({ lunch: v })} />}
-                {j.cities.length > 0 && (
-                  <div className="rounded-xl p-3.5" style={{ border: `1px solid ${brand.line}` }}>
-                    <div className="flex items-center gap-2 text-[14px] font-semibold"><Plane size={15} style={{ color: brand.accent }} /> Flying in?</div>
-                    <p className="mt-1 text-[12px] leading-relaxed" style={{ color: brand.mute }}>You book flights yourselves, so they're not in your price. Pick a city to see the cheapest return fare we found for these dates.</p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {(j.cities as any[]).map((c) => {
-                        const on = ch.city === c.code;
-                        return (
-                          <button key={c.code} type="button" aria-pressed={on} onClick={() => set({ city: on ? null : c.code })}
-                            className="rounded-full px-4 text-[13px] font-semibold" style={{ minHeight: 44, border: `1px solid ${on ? brand.accent : brand.line}`, background: on ? brand.accent : "transparent", color: on ? brand.onAccent : brand.ink }}>{c.name}</button>
-                        );
-                      })}
-                    </div>
-                    {quote.fare && <p className="mt-3 text-[13px]">From {quote.fare.city}: about <b>{money(quote.fare.cheapestCents)}</b> each, return ({quote.fare.airline}).</p>}
-                  </div>
-                )}
-                {j.overseas && <p className="text-[12px]" style={{ color: brand.mute }}>International flights aren't priced here. Email info@cicyouth.com and our travel partner can quote them.</p>}
-              </>
+              <Notice brand={brand} tone="info">Rooms for families aren't open at the team's accommodation yet. Email info@cicyouth.com and we'll help.</Notice>
             )}
+            {ch.stay && (j.rooms as any[]).map((r) => {
+              const left = r.left as number;
+              const q = qtyOf(r.id);
+              return (
+                <div key={r.id} className="flex gap-3 rounded-xl p-3" style={{ border: `1px solid ${q ? brand.accent : brand.line}` }}>
+                  {r.photo && <img src={r.photo} alt="" className="h-16 w-20 shrink-0 rounded-lg object-cover" loading="lazy" />}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14px] font-semibold">{r.provider} · {r.name}</div>
+                    <div className="text-[12px]" style={{ color: brand.mute }}>Sleeps {r.sleeps} · {money(cents(r.rate))} a night{left <= 0 && !q ? " · Full" : left < 5 ? ` · ${left} left` : ""}</div>
+                    <div className="mt-1"><Stepper label="Rooms" value={q} min={0} max={Math.max(q, Math.min(6, left))} onChange={(v) => setRoom(r.id, v)} /></div>
+                  </div>
+                </div>
+              );
+            })}
+            {stayShort && <Notice brand={brand} tone="warn">Those rooms sleep {quote.beds} and you're {people}. Add another room.</Notice>}
+            <Toggle label="Meals with the team" hint={`Victoria Foods lunch at the ground on game days${ch.stay ? " and dinner delivered each night" : ""}`} on={ch.meals} onChange={(v) => set({ meals: v })} />
+            <p className="text-[12px]" style={{ color: brand.mute }}>Flights are yours to book. Ask the team manager if Legacy Sport is organising the team's.</p>
           </Card>
         )}
 
         {current === "experiences" && (
           <Card brand={brand} className="space-y-3 p-5 sm:p-6">
-            <h2 className="text-[22px]" style={{ fontFamily: brand.fontHeading, fontWeight: 700 }}>Christchurch experiences</h2>
-            <p className="text-[13px]" style={{ color: brand.mute }}>Optional. Booked around the team's games.</p>
-            {(j.addOns as any[]).map((a) => (
-              <Toggle key={a.id} label={a.name} hint={a.blurb} on={ch.addOns.includes(a.id)}
-                onChange={(v) => set({ addOns: v ? [...ch.addOns, a.id] : ch.addOns.filter((x: string) => x !== a.id) })}
-                price={a.adultCents === null ? "Price on request" : `${money(a.adultCents)} each`} />
-            ))}
+            <h2 className="text-[22px]" style={{ fontFamily: brand.fontHeading, fontWeight: 700 }}>The team's experiences</h2>
+            {j.addOns.length === 0 && <p className="text-[14px]" style={{ color: brand.mute }}>The team hasn't booked any experiences. You can skip this step.</p>}
+            {(j.addOns as any[]).map((a) => {
+              const on = ch.addOns.includes(a.id);
+              return (
+                <div key={a.id} className="overflow-hidden rounded-xl" style={{ border: `1px solid ${on ? brand.accent : brand.line}` }}>
+                  {a.photo && <img src={a.photo} alt="" className="h-32 w-full object-cover" loading="lazy" />}
+                  <div className="p-3">
+                    <Toggle label={a.name} hint={a.blurb} on={on}
+                      onChange={(v) => set({ addOns: v ? [...ch.addOns, a.id] : ch.addOns.filter((x: string) => x !== a.id) })}
+                      price={a.adult === null ? "Price on request" : `${money(cents(a.adult))} adult · ${money(cents(a.child))} child`} />
+                  </div>
+                </div>
+              );
+            })}
           </Card>
         )}
 
@@ -146,13 +167,13 @@ export default function CicPackageParentsPage() {
                 {(quote.lines as any[]).map((l) => (
                   <div key={l.label} className="flex justify-between gap-3 py-2 text-[14px]" style={{ borderColor: brand.line }}>
                     <span className="min-w-0">{l.label}<span className="block text-[12px]" style={{ color: brand.mute }}>{l.detail}</span></span>
-                    <span className="shrink-0 tabular-nums">{money(l.amountCents)}</span>
+                    <span className="shrink-0 tabular-nums">{l.amount === null ? "To come" : money(cents(l.amount))}</span>
                   </div>
                 ))}
-                {quote.lines.length === 0 && <p className="py-2 text-[14px]" style={{ color: brand.mute }}>Nothing chosen: we'll add you to the list as coming to watch.</p>}
+                {quote.lines.length === 0 && <p className="py-2 text-[14px]" style={{ color: brand.mute }}>Nothing chosen: we'll add you to the team's list as coming to watch.</p>}
               </div>
               <div className="mt-2 border-t pt-2" style={{ borderColor: brand.line }}>
-                <Row label={`${ch.adults} adult${ch.adults > 1 ? "s" : ""}`} value={money(quote.totalCents)} strong sub={ch.adults > 1 ? `${money(quote.perAdultCents)} each` : undefined} />
+                <Row label={who} value={money(quote.totalCents)} strong />
               </div>
               {quote.onRequest.length > 0 && <p className="mt-2 text-[12px]" style={{ color: brand.mute }}>Not in the price yet (we'll come back to you): {quote.onRequest.join(", ")}.</p>}
             </Card>
@@ -163,30 +184,31 @@ export default function CicPackageParentsPage() {
                 <Field brand={brand} label="Mobile"><input style={inp} type="tel" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} autoComplete="tel" /></Field>
               </div>
               {err && <Notice brand={brand} tone="error">{err}</Notice>}
-              <Button brand={brand} className="w-full" onClick={submit} disabled={!ready || busy}>
+              <Button brand={brand} className="w-full" onClick={submit} disabled={!ready || busy || stayShort}>
                 {busy && <Loader2 size={16} className="mr-2 animate-spin" />} Add us to the booking
               </Button>
-              <p className="text-center text-[12px]" style={{ color: brand.mute }}>Nothing is charged yet. You pay on the next page.</p>
+              <p className="text-center text-[12px]" style={{ color: brand.mute }}>Nothing is charged yet. You pay on the next page. Your trip is separate from the club's bill.</p>
             </Card>
           </>
         )}
       </div>
 
-      {/* the running price and Next, always in reach */}
       {current !== "details" && (
         <div className="fixed inset-x-0 bottom-0 z-20" style={{ background: brand.bg, borderTop: `1px solid ${brand.line}`, paddingBottom: "env(safe-area-inset-bottom)" }}>
           <div className="mx-auto flex items-center justify-between gap-3 px-4 py-3 sm:px-6" style={{ maxWidth: 560 }}>
             <div className="min-w-0">
-              <div className="text-[11px] uppercase" style={{ color: brand.mute, letterSpacing: "0.1em" }}>{ch.adults} adult{ch.adults > 1 ? "s" : ""} · so far</div>
+              <div className="text-[11px] uppercase" style={{ color: brand.mute, letterSpacing: "0.1em" }}>{who} · so far</div>
               <div className="text-[22px] font-bold tabular-nums" data-testid="parents-total">{money(quote.totalCents)}</div>
             </div>
-            <Button brand={brand} onClick={() => setStep(STEPS[idx + 1])}>Next <ArrowRight size={16} className="ml-2" /></Button>
+            <Button brand={brand} onClick={() => setStep(STEPS[idx + 1])} disabled={current === "stay" && stayShort}>Next <ArrowRight size={16} className="ml-2" /></Button>
           </div>
         </div>
       )}
     </TeampayShell>
   );
 }
+
+const longDay = (iso: string) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-NZ", { weekday: "short", day: "numeric", month: "long", timeZone: "UTC" });
 
 export function CicPackageParentPage() {
   const [, params] = useRoute("/cic-parent/:token");
@@ -236,10 +258,10 @@ export function CicPackageParentPage() {
       <div className="space-y-5" data-testid="parent-home">
         {done
           ? <Notice brand={brand} tone="good">Payment received. A receipt is on its way by email.</Notice>
-          : <Notice brand={brand} tone="good"><CheckCircle2 size={16} className="mr-1.5 inline" style={{ color: "#34C759" }} />You're on {p.teamName || p.clubName}'s list. Keep this page's link to come back.</Notice>}
+          : <Notice brand={brand} tone="good"><CheckCircle2 size={16} className="mr-1.5 inline" style={{ color: "#1E8E3E" }} />You're on {p.teamName || p.clubName}'s list. Keep this page's link to come back.</Notice>}
 
         <Card brand={brand} className="p-5 sm:p-6">
-          <div className="text-[15px] font-semibold">Your trip · {p.adults} adult{p.adults > 1 ? "s" : ""}{p.playerName ? ` · family of ${p.playerName}` : ""}</div>
+          <div className="text-[15px] font-semibold">Your trip · {p.adults} adult{p.adults === 1 ? "" : "s"}{p.children ? ` + ${p.children} child${p.children === 1 ? "" : "ren"}` : ""}{p.playerName ? ` · family of ${p.playerName}` : ""}</div>
           <div className="mt-2 divide-y" style={{ borderColor: brand.line }}>
             {(p.lines as any[]).map((l) => (
               <div key={l.label} className="flex justify-between gap-3 py-2 text-[14px]" style={{ borderColor: brand.line }}>

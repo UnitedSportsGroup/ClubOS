@@ -24,13 +24,14 @@ import { pool } from "./db";
 import { createCardPaymentIntent, getOrCreateCustomer, retrievePaymentIntent } from "./stripe";
 import { sendEmail } from "./email";
 import {
-  quote, cleanInput, AGE_GROUPS, PACKAGES, ORIGINS, INSTALMENTS, QUOTE_HOLD_DAYS, DEPOSIT_RATE,
-  type TripPrices, type QuoteInput,
+  quote, quoteAll, withTeam, cleanInput, AGE_GROUPS, PACKAGES, ORIGINS, INSTALMENTS, DEPOSIT_DAYS, DEPOSIT_RATE, addDays,
+  type Catalog, type QuoteInput, type Quote,
 } from "@shared/cic-packages-core";
+import { loadCatalog, insertHolds, soldOutMessage, describeTeam } from "./cic-packages-catalog";
+import { confirmation, sendSubmitEmails, bookingRef } from "./cic-packages-confirm";
 
 export const CIC_ORG_ID = 5;
 export const PUBLIC_BASE = "https://join.cicyouth.com";
-const TRIP_PRICES_URL = "https://packages.cicyouth.com/packages/trip-prices.json";
 export const FROM = "Christchurch International Cup <noreply@cicyouth.com>";
 export const STAFF_TO = "info@cicyouth.com";
 
@@ -39,44 +40,23 @@ export const isToken = (t: string) => /^[a-f0-9]{32}$/.test(t);
 export const c = (dollars: number) => Math.round(dollars * 100);
 export const q = (text: string, params: any[] = []) => pool.query(text, params);
 
-// ── the checked prices the page was built from ───────────────────────────────
-let tripCache: { at: number; tp: TripPrices } | null = null;
-export async function tripPrices(): Promise<TripPrices> {
-  if (tripCache && Date.now() - tripCache.at < 30 * 60_000) return tripCache.tp;
-  try {
-    const r = await fetch(TRIP_PRICES_URL, { headers: { accept: "application/json" } });
-    if (!r.ok) throw new Error(`trip prices ${r.status}`);
-    const tp = (await r.json()) as TripPrices;
-    if (!tp || typeof tp !== "object" || !tp.windows) throw new Error("trip prices malformed");
-    tripCache = { at: Date.now(), tp };
-    return tp;
-  } catch (e) {
-    // A stale price beats no price only if we priced with it recently; a
-    // cold start with no file refuses to quote rather than guess.
-    if (tripCache) return tripCache.tp;
-    throw e;
-  }
-}
-
 // ── money for a booking ──────────────────────────────────────────────────────
-export function priceBooking(input: QuoteInput, tp: TripPrices) {
-  const r = quote(input, tp);
+export function priceBooking(input: QuoteInput, cat: Catalog, r: Quote = quote(input, cat)) {
   const totalCents = c(r.total);
-  const flightsCents = c(r.flightsTotal);
-  const invoiceCents = totalCents - flightsCents;
+  const invoiceCents = totalCents;
   // Postgres checks deposit = round(invoice / 10); compute it the same way.
   const depositCents = Math.round(invoiceCents / 10);
-  const perPlayerInvoiceCents = c(r.perPlayerInvoice);
-  // A player's share of the BALANCE: their part of the invoice less the 10% the
-  // deposit already covered for them.
-  const playerShareCents = Math.max(0, Math.round(perPlayerInvoiceCents * (1 - DEPOSIT_RATE)));
-  return {
-    quote: r, totalCents, flightsCents, invoiceCents, depositCents,
-    perPlayerCents: c(r.perPlayer), perAdultCents: c(r.perAdult), playerShareCents,
-  };
+  const perPlayerCents = Math.max(1, c(r.perPlayer));
+  // A player's share of the BALANCE: their part of the invoice less the 10% deposit.
+  const playerShareCents = Math.max(0, Math.round(perPlayerCents * (1 - DEPOSIT_RATE)));
+  return { quote: r, totalCents, flightsCents: 0, invoiceCents, depositCents, perPlayerCents, perAdultCents: 0, playerShareCents };
 }
 
-/** What has been paid toward the balance, and what is due when. */
+/** Today in New Zealand, as YYYY-MM-DD. */
+export const nzToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Pacific/Auckland" }).format(new Date());
+/** Entry and Base: deposit due in 14 days. Legacy teams that fly: set once flights are confirmed. */
+export const depositDueFor = (input: QuoteInput) => (input.pkg === "legacy" && input.travel === "fly") ? null : addDays(nzToday(), DEPOSIT_DAYS);
+
 export function money(b: any, paidTowardCents: number) {
   const balance = b.invoice_cents - b.deposit_cents;
   const outstanding = Math.max(0, b.invoice_cents - paidTowardCents);
@@ -89,11 +69,15 @@ export function money(b: any, paidTowardCents: number) {
   return { balanceCents: balance, paidTowardCents, outstandingCents: outstanding, schedule, next };
 }
 
-export function status(b: any): "held" | "expired" | "booked" | "cancelled" {
+/** submitted → deposit paid → paid in full (or cancelled). A place is confirmed on submit. */
+export function status(b: any, paidTowardCents?: number): "submitted" | "booked" | "paid" | "cancelled" {
   if (b.cancelled_at) return "cancelled";
-  if (!b.deposit_paid_at) return new Date(b.expires_at).getTime() < Date.now() ? "expired" : "held";
+  if (!b.deposit_paid_at) return "submitted";
+  if (paidTowardCents !== undefined && paidTowardCents >= b.invoice_cents) return "paid";
   return "booked";
 }
+/** Derived, never stored: the deposit date has passed and nothing is paid. */
+export const depositOverdue = (b: any) => !b.cancelled_at && !b.deposit_paid_at && !!b.deposit_due_on && (isoDay(b.deposit_due_on) as string) < nzToday();
 
 export async function paidToward(bookingId: number): Promise<number> {
   const r = await q(`SELECT coalesce(sum(amount_cents),0)::int AS s FROM cic_pkg_payments WHERE booking_id=$1 AND paid_at IS NOT NULL`, [bookingId]);
@@ -116,44 +100,96 @@ export const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
 
 // ── 1. book (from the page) ──────────────────────────────────────────────────
 export async function createBooking(body: any): Promise<{ error?: string; url?: string }> {
-  const input = cleanInput(body?.input);
+  const cat = await loadCatalog(CIC_ORG_ID);
+  const input = cleanInput(body?.input, cat);
   if (!input) return { error: "Something in your trip didn't come through. Go back a step and try again." };
-  const clubName = clean(body.clubName);
-  const managerName = clean(body.managerName);
-  const managerEmail = clean(body.managerEmail).toLowerCase();
-  const managerPhone = clean(body.managerPhone, 40);
+  const who = managerDetails(body);
+  if ("error" in who) return who;
+  const r = quote(input, cat);
+  const problem = bookable(input, r);
+  if (problem) return { error: problem };
+  const m = priceBooking(input, cat, r);
+  if (m.invoiceCents <= 0 || m.depositCents < 50) return { error: "That trip comes to nothing we can take a deposit on." };
+
+  const t = token();
+  const db = await pool.connect();
+  let row: any;
+  try {
+    await db.query("BEGIN");
+    row = (await db.query(
+      `INSERT INTO cic_pkg_bookings
+        (organization_id, token, join_token, club_name, team_name, manager_name, manager_email, manager_phone,
+         origin, package_id, age_group, players, staff, adults, input, lines, prices_checked_at,
+         total_cents, flights_cents, invoice_cents, deposit_cents, per_player_cents, player_share_cents, per_adult_cents,
+         terms_accepted_at, expires_at, source, quarantined, visa_support, parents_token,
+         checkin, checkout, travel, flights_status, deposit_due_on, margin_pct, depart_from)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,0,$14,$15,$16,$17,0,$18,$19,$20,$21,0,now(),now(),$22,$23,$24,$25,
+               $26,$27,$28,$29,$30,$31,$32) RETURNING *`,
+      [CIC_ORG_ID, t, token(), who.clubName, clean(body.teamName) || null, who.managerName, who.managerEmail, who.managerPhone,
+       input.origin, input.pkg, input.age, input.players, input.staff,
+       JSON.stringify(input), JSON.stringify(m.quote.lines), cat.checkedAt,
+       m.totalCents, m.invoiceCents, m.depositCents, m.perPlayerCents, m.playerShareCents,
+       clean(body.source, 500) || null, who.quarantined, input.origin === "overseas" ? who.visaSupport : null, token(),
+       input.pkg === "entry" ? null : input.checkin, input.pkg === "entry" ? null : input.checkout, input.travel,
+       r.flightsByLegacy ? "requested" : "none", depositDueFor(input), cat.margins[input.pkg] ?? 0, who.departFrom],
+    )).rows[0];
+    await insertHolds(db, row.id, input);
+    await db.query("COMMIT");
+  } catch (e: any) {
+    await db.query("ROLLBACK").catch(() => {});
+    const msg = await soldOutMessage(e);
+    if (msg) return { error: msg };
+    throw e;
+  } finally { db.release(); }
+  await submitEmails([row], cat, `${PUBLIC_BASE}/cic-package/${t}`, who);
+  // ?welcome=1 shows the confirmation page once, then the dashboard.
+  return { url: `${PUBLIC_BASE}/cic-package/${t}?welcome=1` };
+}
+
+/** The manager's details and the anti-spam checks, shared by single and group bookings. */
+function managerDetails(body: any) {
+  const clubName = clean(body?.clubName);
+  const managerName = clean(body?.managerName);
+  const managerEmail = clean(body?.managerEmail).toLowerCase();
+  const managerPhone = clean(body?.managerPhone, 40);
   if (!clubName) return { error: "Please tell us your club." };
   if (!managerName) return { error: "Please tell us the team manager's name." };
   if (!emailOk(managerEmail)) return { error: "Please check the email address." };
   if (managerPhone.replace(/\D/g, "").length < 6) return { error: "Please add a mobile number." };
-  if (body.termsAccepted !== true) return { error: "Please tick that you understand the deposit is non-refundable." };
-  // Honeypot: stored, flagged, answered the same. Nothing is emailed before a
-  // deposit is paid anyway, so a bot gets nothing out of this form.
-  const quarantined = clean(body.website).length > 0;
-  // Overseas teams only; anything else stays NULL (not asked).
-  const visaSupport = typeof body.visaSupport === "boolean" ? body.visaSupport : null;
+  if (body?.termsAccepted !== true) return { error: "Please tick that you understand the deposit is non-refundable." };
+  // Honeypot: stored, flagged, answered the same — and never emailed.
+  const quarantined = clean(body?.website).length > 0;
+  const visaSupport = typeof body?.visaSupport === "boolean" ? body.visaSupport : null;
+  return { clubName, managerName, managerEmail, managerPhone, quarantined, visaSupport, departFrom: clean(body?.departFrom, 80) || null, test: /verify-/.test(String(body?.source ?? "")) };
+}
 
-  const tp = await tripPrices();
-  const m = priceBooking(input, tp);
-  if (m.invoiceCents <= 0 || m.depositCents < 50) return { error: "That trip comes to nothing we can take a deposit on." };
+/** What stops a team booking: not enough beds, or something just sold out. */
+function bookable(input: QuoteInput, r: Quote): string | null {
+  if (r.soldOut.length) return `Sorry, ${r.soldOut[0]} is no longer available for your dates. Choose another option.`;
+  if (input.pkg !== "entry") {
+    if (!input.rooms.length) return `Choose accommodation for your ${input.age} team.`;
+    if (r.bedsShort > 0) return `Your ${input.age} rooms sleep ${r.beds}, and your team is ${r.people}. Add another room.`;
+    if (!input.travel) return "Tell us how you're getting to Christchurch.";
+  }
+  return null;
+}
 
-  const t = token();
-  await q(
-    `INSERT INTO cic_pkg_bookings
-      (organization_id, token, join_token, club_name, team_name, manager_name, manager_email, manager_phone,
-       origin, package_id, age_group, players, staff, adults, input, lines, prices_checked_at,
-       total_cents, flights_cents, invoice_cents, deposit_cents, per_player_cents, player_share_cents, per_adult_cents,
-       terms_accepted_at, expires_at, source, quarantined, visa_support, parents_token)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,now(),
-             now() + ($25 || ' days')::interval, $26, $27, $28, $29)`,
-    [CIC_ORG_ID, t, token(), clubName, clean(body.teamName) || null, managerName, managerEmail, managerPhone,
-     input.origin, input.pkg, input.age, input.players, input.staff, input.adults,
-     JSON.stringify(input), JSON.stringify(m.quote.lines), tp.checkedAt ?? null,
-     m.totalCents, m.flightsCents, m.invoiceCents, m.depositCents, m.perPlayerCents, m.playerShareCents, m.perAdultCents,
-     String(QUOTE_HOLD_DAYS), clean(body.source, 500) || null, quarantined, input.origin === "overseas" ? visaSupport : null, token()],
-  );
-  // ?welcome=1 shows the confirmation screen once, then the dashboard.
-  return { url: `${PUBLIC_BASE}/cic-package/${t}?welcome=1` };
+async function submitEmails(rows: any[], cat: Catalog, dashboardUrl: string, who: { quarantined: boolean; managerEmail: string; test: boolean }) {
+  if (who.quarantined) return;
+  if (rateLimited(`submit-mail:${who.managerEmail}`, 4)) return;
+  try {
+    await sendSubmitEmails(confirmation(rows, cat, { dashboardUrl }), { test: who.test });
+  } catch (e) { console.error("[cic-packages] submit emails:", e); }
+}
+
+/** The confirmation for one booking token (single team or the group it belongs to). */
+export async function getConfirmation(t: string) {
+  const b = await bookingByToken(t);
+  if (!b) return null;
+  const rows = b.group_id ? (await q(`SELECT * FROM cic_pkg_bookings WHERE group_id=$1 ORDER BY age_group`, [b.group_id])).rows : [b];
+  const g = b.group_id ? (await q(`SELECT token FROM cic_pkg_groups WHERE id=$1`, [b.group_id])).rows[0] : null;
+  const cat = await loadCatalog(b.organization_id);
+  return confirmation(rows, cat, { dashboardUrl: g ? `${PUBLIC_BASE}/cic-package-group/${g.token}` : `${PUBLIC_BASE}/cic-package/${b.token}` });
 }
 
 // ── 2. the manager's page ────────────────────────────────────────────────────
@@ -171,12 +207,18 @@ function publicBooking(b: any, m: ReturnType<typeof money>) {
     packagePromise: PACKAGES[b.package_id as keyof typeof PACKAGES]?.promise ?? "",
     origin: ORIGINS.find((o) => o.id === b.origin)?.label ?? b.origin,
     ageGroup: b.age_group, dates: age?.dates ?? "",
-    players: b.players, staff: b.staff, adults: b.adults, nights: b.input?.nights ?? 0,
+    players: b.players, staff: b.staff, adults: b.adults,
+    packageId: b.package_id,
+    checkin: b.checkin ? String(b.input?.checkin ?? "") : null, checkout: b.checkout ? String(b.input?.checkout ?? "") : null,
+    nights: b.checkin ? Math.round((Date.parse(b.input.checkout + "T12:00:00Z") - Date.parse(b.input.checkin + "T12:00:00Z")) / 86_400_000) : 0,
+    travel: b.travel, flightsStatus: b.flights_status, legacyFlightsCents: b.legacy_flights_cents,
+    depositDueOn: isoDay(b.deposit_due_on),
+    depositOverdue: depositOverdue(b), ref: bookingRef(b.id),
     lines: b.lines,
     totalCents: b.total_cents, flightsCents: b.flights_cents, invoiceCents: b.invoice_cents,
     depositCents: b.deposit_cents, perPlayerCents: b.per_player_cents, perAdultCents: b.per_adult_cents,
     playerShareCents: b.player_share_cents,
-    expiresAt: b.expires_at, depositPaidAt: b.deposit_paid_at, status: status(b),
+    expiresAt: b.expires_at, depositPaidAt: b.deposit_paid_at, status: status(b, m.paidTowardCents),
     ...m,
   };
 }
@@ -216,7 +258,7 @@ export async function startManagerPayment(t: string, kind: PayKind) {
     if (b.deposit_paid_at) return { error: "Your deposit is already paid." };
     // A team booked with others pays its deposit once, together, on the group page.
     if (b.group_id) return { error: "This team's deposit is paid together with your other teams. Use the link in your booking email." };
-    if (st === "expired") return { error: `This quote's ${QUOTE_HOLD_DAYS}-day hold has ended. Build it again on packages.cicyouth.com to get today's price.` };
+    if (b.package_id === "legacy" && b.flights_status === "requested") return { error: "Your deposit is due once Legacy Sport has confirmed your flights. We'll let you know." };
     amount = b.deposit_cents;
   } else {
     if (!b.deposit_paid_at) return { error: "Pay the deposit first." };
@@ -343,33 +385,23 @@ async function parentPaidEmail(p: any) {
 
 async function depositEmails(b: any) {
   const page = `${PUBLIC_BASE}/cic-package/${b.token}`;
-  const join = `${PUBLIC_BASE}/cic-join/${b.join_token}`;
-  const balance = b.invoice_cents - b.deposit_cents;
-  const each = Math.round(balance / INSTALMENTS.length);
   const pkg = PACKAGES[b.package_id as keyof typeof PACKAGES]?.name ?? b.package_id;
-  // The deposit is real money from this address, so it is safe to email it now.
+  if (b.quarantined) return;
   await sendEmail({
     to: b.manager_email, from: FROM, replyTo: STAFF_TO,
-    subject: `You're booked: CIC 2027 ${b.age_group} (${pkg})`,
+    subject: `Deposit received: CIC 2027 ${b.age_group} (${pkg})`,
     html: `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#111">
       <p>Kia ora ${esc(b.manager_name.split(" ")[0])},</p>
-      <p>Your ${nzd(b.deposit_cents)} deposit is in, so ${esc(b.club_name)}'s ${b.age_group} place at CIC 2027 is held.</p>
-      <p><b>Your team dashboard</b> (keep this link: payments, your squad, and the links to send out):<br><a href="${page}">${page}</a></p>
-      <p><b>Players' link</b>: each player registers, uploads proof of birth, pays their share and picks any add-ons:<br><a href="${join}">${join}</a></p>
-      <p><b>Parents' link</b>: parents travelling to watch choose their own stay, meals and experiences:<br><a href="${PUBLIC_BASE}/cic-parents/${b.parents_token}">${PUBLIC_BASE}/cic-parents/${b.parents_token}</a></p>
-      <p>The ${nzd(balance)} balance is due in three parts: ${INSTALMENTS.map((m) => `${m} (${nzd(each)})`).join(", ")}. Whatever your players pay comes off it.</p>
-      <p>The deposit is non-refundable unless CIC cancels the tournament.</p>
-      <p>Questions? Just reply to this email.</p>
-      <p>Christchurch International Cup</p></div>`,
+      <p>Your ${nzd(b.deposit_cents)} deposit is in for ${esc(b.club_name)}'s ${b.age_group} team. Thank you.</p>
+      <p>The ${nzd(b.invoice_cents - b.deposit_cents)} balance is due by 30 April 2027, in instalments if you like (${INSTALMENTS.join(", ")}).</p>
+      <p>Your dashboard: <a href="${page}">${page}</a></p>
+      <p>Christchurch International Cup · booking ${bookingRef(b.id)}</p></div>`,
   });
   await sendEmail({
     to: STAFF_TO, from: FROM,
-    subject: `New CIC 2027 package booking: ${b.club_name} ${b.age_group} (${pkg}) — deposit ${nzd(b.deposit_cents)}`,
-    html: `<p>${esc(b.club_name)} · ${b.age_group} · ${pkg} · ${b.players} players, ${b.staff} staff, ${b.adults} adults.</p>
-      <p>Invoice ${nzd(b.invoice_cents)} · deposit ${nzd(b.deposit_cents)} paid.</p>
-      ${b.visa_support === true ? "<p><b>Needs visa support.</b></p>" : b.visa_support === false ? "<p>No visa support needed.</p>" : ""}
-      <p>Manager ${esc(b.manager_name)} · ${esc(b.manager_email)} · ${esc(b.manager_phone)}</p>
-      <p>ClubOS → CIC → Packages.</p>`,
+    subject: `Deposit paid: ${b.club_name} ${b.age_group} (${pkg}) — ${nzd(b.deposit_cents)}`,
+    html: `<p>${esc(b.club_name)} · ${b.age_group} · ${pkg} · ${b.players} players, ${b.staff} staff. Invoice ${nzd(b.invoice_cents)}, deposit ${nzd(b.deposit_cents)} paid.</p>
+      ${b.visa_support === true ? "<p><b>Needs visa support.</b></p>" : ""}<p>ClubOS → CIC → Packages.</p>`,
   });
 }
 
@@ -574,7 +606,12 @@ export async function adminList(orgId: number) {
       totalCents: b.total_cents, invoiceCents: b.invoice_cents, depositCents: b.deposit_cents,
       paidTowardCents: b.paid_toward, extrasPaidCents: b.extras_paid, outstandingCents: m.outstandingCents,
       overpaidCents: Math.max(0, b.paid_toward - b.invoice_cents),
-      status: status(b), quarantined: b.quarantined, createdAt: b.created_at, expiresAt: b.expires_at,
+      status: status(b, b.paid_toward), quarantined: b.quarantined, createdAt: b.created_at, expiresAt: b.expires_at,
+      ref: bookingRef(b.id), packageId: b.package_id, travel: b.travel, departFrom: b.depart_from,
+      checkin: b.input?.checkin ?? null, checkout: b.input?.checkout ?? null,
+      flightsStatus: b.flights_status, legacyFlightsCents: b.legacy_flights_cents,
+      depositDueOn: isoDay(b.deposit_due_on),
+      depositOverdue: depositOverdue(b),
       depositPaidAt: b.deposit_paid_at, staffNotes: b.staff_notes, groupId: b.group_id ?? null, visaSupport: b.visa_support ?? null,
       teamUrl: `${PUBLIC_BASE}/cic-package/${b.token}`,
       joinUrl: b.deposit_paid_at ? `${PUBLIC_BASE}/cic-join/${b.join_token}` : null,
@@ -641,8 +678,33 @@ export async function adminSaveExtra(orgId: number, body: any, id?: number) {
 
 export async function adminUpdateBooking(orgId: number, id: number, body: any) {
   if (body?.cancel === true) {
-    await q(`UPDATE cic_pkg_bookings SET cancelled_at=now(), cancelled_reason=$1, updated_at=now() WHERE id=$2 AND organization_id=$3 AND cancelled_at IS NULL`,
+    // Cancelling frees the team's rooms and vehicles (and any parents' holds) for the next team.
+    const r = await q(`UPDATE cic_pkg_bookings SET cancelled_at=now(), cancelled_reason=$1, updated_at=now() WHERE id=$2 AND organization_id=$3 AND cancelled_at IS NULL RETURNING id`,
       [clean(body.reason, 300) || null, id, orgId]);
+    if (r.rows[0]) await q(`UPDATE cic_pkg_holds SET released_at=now() WHERE booking_id=$1 AND released_at IS NULL`, [id]);
+  }
+  if (body?.flights) {
+    // Legacy Sport has priced the flights: they join the invoice and the deposit date is set.
+    const b = (await q(`SELECT * FROM cic_pkg_bookings WHERE id=$1 AND organization_id=$2`, [id, orgId])).rows[0];
+    if (!b) return { error: "not_found" as const };
+    if (b.deposit_paid_at) return { error: "The deposit is already paid, so the invoice can't change here. Talk to Daniel." };
+    const flights = Math.round(Number(body.flights.amount) * 100);
+    const due = String(body.flights.depositDueOn ?? "");
+    if (!Number.isFinite(flights) || flights < 0) return { error: "Check the flights amount." };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) return { error: "Choose the deposit due date." };
+    const items = b.invoice_cents - b.legacy_flights_cents;
+    const invoice = items + flights;
+    const perPlayer = Math.max(1, Math.round(invoice / b.players));
+    await q(`UPDATE cic_pkg_bookings SET legacy_flights_cents=$1, invoice_cents=$2, total_cents=$2, deposit_cents=round($2::numeric/10),
+               per_player_cents=$3, player_share_cents=$4, flights_status='confirmed', deposit_due_on=$5, updated_at=now() WHERE id=$6`,
+      [flights, invoice, perPlayer, Math.round(perPlayer * (1 - DEPOSIT_RATE)), due, id]);
+    if (b.group_id) {
+      await q(`UPDATE cic_pkg_groups g SET deposit_cents=(SELECT sum(deposit_cents) FROM cic_pkg_bookings WHERE group_id=g.id),
+                 deposit_due_on=(SELECT min(deposit_due_on) FROM cic_pkg_bookings WHERE group_id=g.id) WHERE g.id=$1`, [b.group_id]);
+    }
+  }
+  if (typeof body?.depositDueOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.depositDueOn)) {
+    await q(`UPDATE cic_pkg_bookings SET deposit_due_on=$1, updated_at=now() WHERE id=$2 AND organization_id=$3`, [body.depositDueOn, id, orgId]);
   }
   if (typeof body?.staffNotes === "string") {
     await q(`UPDATE cic_pkg_bookings SET staff_notes=$1, updated_at=now() WHERE id=$2 AND organization_id=$3`, [body.staffNotes.slice(0, 4000), id, orgId]);
@@ -661,64 +723,72 @@ export async function createGroupBooking(body: any): Promise<{ error?: string; u
   const raws = Array.isArray(body?.inputs) ? body.inputs.slice(0, MAX_TEAMS + 1) : [];
   if (raws.length < 2) return { error: "Pick at least two age groups to book them together." };
   if (raws.length > MAX_TEAMS) return { error: "That's more teams than there are age groups." };
+  const cat = await loadCatalog(CIC_ORG_ID);
   const inputs: QuoteInput[] = [];
   for (const r of raws) {
-    const i = cleanInput(r);
+    const i = cleanInput(r, cat);
     if (!i) return { error: "Something in your trip didn't come through. Go back a step and try again." };
     inputs.push(i);
   }
   if (new Set(inputs.map((i) => i.age)).size !== inputs.length) return { error: "Each age group can only be booked once here." };
-  const clubName = clean(body.clubName);
-  const managerName = clean(body.managerName);
-  const managerEmail = clean(body.managerEmail).toLowerCase();
-  const managerPhone = clean(body.managerPhone, 40);
-  if (!clubName) return { error: "Please tell us your club." };
-  if (!managerName) return { error: "Please tell us the manager's name." };
-  if (!emailOk(managerEmail)) return { error: "Please check the email address." };
-  if (managerPhone.replace(/\D/g, "").length < 6) return { error: "Please add a mobile number." };
-  if (body.termsAccepted !== true) return { error: "Please tick that you understand the deposit is non-refundable." };
-  const quarantined = clean(body.website).length > 0;
-  // Overseas teams only; anything else stays NULL (not asked).
-  const visaSupport = typeof body.visaSupport === "boolean" ? body.visaSupport : null;
-
-  const tp = await tripPrices();
-  const priced = inputs.map((input) => ({ input, m: priceBooking(input, tp) }));
+  if (new Set(inputs.map((i) => i.pkg)).size !== 1) return { error: "All your teams need the same package." };
+  const who = managerDetails(body);
+  if ("error" in who) return who;
+  // Each team is priced seeing the teams before it: rooms taken, dinner delivery shared.
+  const quotes = quoteAll(inputs, cat);
+  for (let k = 0; k < inputs.length; k++) {
+    const problem = bookable(inputs[k], quotes[k]);
+    if (problem) return { error: problem };
+  }
+  const priced = inputs.map((input, k) => ({ input, m: priceBooking(input, cat, quotes[k]), r: quotes[k] }));
   if (priced.some((p) => p.m.invoiceCents <= 0)) return { error: "One of those teams comes to nothing we can take a deposit on." };
   const depositCents = priced.reduce((s, p) => s + p.m.depositCents, 0);
   if (depositCents < 50) return { error: "That trip comes to nothing we can take a deposit on." };
+  const dues = inputs.map((i) => depositDueFor(i));
+  const groupDue = dues.every((d) => d) ? dues.sort()[0] : null;
 
   const gt = token();
   const db = await pool.connect();
+  const rows: any[] = [];
   try {
     await db.query("BEGIN");
     const g = await db.query(
-      `INSERT INTO cic_pkg_groups (organization_id, token, club_name, manager_name, manager_email, manager_phone, deposit_cents, expires_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7, now() + ($8 || ' days')::interval) RETURNING id, expires_at`,
-      [CIC_ORG_ID, gt, clubName, managerName, managerEmail, managerPhone, depositCents, String(QUOTE_HOLD_DAYS)],
+      `INSERT INTO cic_pkg_groups (organization_id, token, club_name, manager_name, manager_email, manager_phone, deposit_cents, expires_at, deposit_due_on)
+       VALUES ($1,$2,$3,$4,$5,$6,$7, now(), $8) RETURNING id`,
+      [CIC_ORG_ID, gt, who.clubName, who.managerName, who.managerEmail, who.managerPhone, depositCents, groupDue],
     );
     const groupId = g.rows[0].id;
-    for (const { input, m } of priced) {
-      await db.query(
+    for (const { input, m, r } of priced) {
+      const row = (await db.query(
         `INSERT INTO cic_pkg_bookings
           (organization_id, token, join_token, club_name, team_name, manager_name, manager_email, manager_phone,
            origin, package_id, age_group, players, staff, adults, input, lines, prices_checked_at,
            total_cents, flights_cents, invoice_cents, deposit_cents, per_player_cents, player_share_cents, per_adult_cents,
-           terms_accepted_at, expires_at, source, quarantined, group_id, visa_support, parents_token)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,now(),$25,$26,$27,$28,$29,$30)`,
-        [CIC_ORG_ID, token(), token(), clubName, `${clubName} ${input.age}`, managerName, managerEmail, managerPhone,
-         input.origin, input.pkg, input.age, input.players, input.staff, input.adults,
-         JSON.stringify(input), JSON.stringify(m.quote.lines), tp.checkedAt ?? null,
-         m.totalCents, m.flightsCents, m.invoiceCents, m.depositCents, m.perPlayerCents, m.playerShareCents, m.perAdultCents,
-         g.rows[0].expires_at, clean(body.source, 500) || null, quarantined, groupId, input.origin === "overseas" ? visaSupport : null, token()],
-      );
+           terms_accepted_at, expires_at, source, quarantined, group_id, visa_support, parents_token,
+           checkin, checkout, travel, flights_status, deposit_due_on, margin_pct, depart_from)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,0,$14,$15,$16,$17,0,$18,$19,$20,$21,0,now(),now(),$22,$23,$24,$25,$26,
+                 $27,$28,$29,$30,$31,$32,$33) RETURNING *`,
+        [CIC_ORG_ID, token(), token(), who.clubName, `${who.clubName} ${input.age}`, who.managerName, who.managerEmail, who.managerPhone,
+         input.origin, input.pkg, input.age, input.players, input.staff,
+         JSON.stringify(input), JSON.stringify(m.quote.lines), cat.checkedAt,
+         m.totalCents, m.invoiceCents, m.depositCents, m.perPlayerCents, m.playerShareCents,
+         clean(body.source, 500) || null, who.quarantined, groupId, input.origin === "overseas" ? who.visaSupport : null, token(),
+         input.pkg === "entry" ? null : input.checkin, input.pkg === "entry" ? null : input.checkout, input.travel,
+         r.flightsByLegacy ? "requested" : "none", depositDueFor(input), cat.margins[input.pkg] ?? 0, who.departFrom],
+      )).rows[0];
+      await insertHolds(db, row.id, input);
+      rows.push(row);
     }
     await db.query("COMMIT");
   } catch (e) {
     await db.query("ROLLBACK").catch(() => {});
+    const msg = await soldOutMessage(e);
+    if (msg) return { error: msg };
     throw e;
   } finally {
     db.release();
   }
+  await submitEmails(rows, cat, `${PUBLIC_BASE}/cic-package-group/${gt}`, who);
   return { url: `${PUBLIC_BASE}/cic-package-group/${gt}?welcome=1` };
 }
 
@@ -730,10 +800,16 @@ async function groupByToken(t: string) {
 async function groupTeams(groupId: number) {
   return (await q(`SELECT * FROM cic_pkg_bookings WHERE group_id=$1 ORDER BY age_group`, [groupId])).rows;
 }
-function groupStatus(g: any, teams: any[]): "held" | "expired" | "booked" | "cancelled" {
+function groupStatus(g: any, teams: any[]): "submitted" | "booked" | "cancelled" {
   if (g.deposit_paid_at) return "booked";
   if (teams.some((b) => b.cancelled_at)) return "cancelled";
-  return new Date(g.expires_at).getTime() < Date.now() ? "expired" : "held";
+  return "submitted";
+}
+
+export function isoDay(d: any): string | null {
+  if (!d) return null;
+  if (d instanceof Date) return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return String(d).slice(0, 10);
 }
 
 export async function getGroup(t: string) {
@@ -752,6 +828,11 @@ export async function getGroup(t: string) {
   return {
     clubName: g.club_name, managerName: g.manager_name,
     depositCents: g.deposit_cents, expiresAt: g.expires_at, depositPaidAt: g.deposit_paid_at,
+    depositDueOn: isoDay(g.deposit_due_on),
+    ref: teams[0] ? bookingRef(teams[0].id) : null,
+    depositOverdue: !g.deposit_paid_at && !!g.deposit_due_on && (isoDay(g.deposit_due_on) as string) < nzToday(),
+    flightsPending: teams.some((b) => b.package_id === "legacy" && b.flights_status === "requested"),
+    packageId: teams[0]?.package_id,
     status: groupStatus(g, teams),
     totalCents: teams.reduce((s, b) => s + b.total_cents, 0),
     flightsCents: teams.reduce((s, b) => s + b.flights_cents, 0),
@@ -768,7 +849,7 @@ export async function startGroupDeposit(t: string) {
   const st = groupStatus(g, teams);
   if (st === "booked") return { error: "Your deposit is already paid." };
   if (st === "cancelled") return { error: "One of these teams was cancelled. Email info@cicyouth.com and we'll sort it." };
-  if (st === "expired") return { error: `This quote's ${QUOTE_HOLD_DAYS}-day hold has ended. Build it again on packages.cicyouth.com to get today's price.` };
+  if (teams.some((b) => b.package_id === "legacy" && b.flights_status === "requested")) return { error: "Your deposit is due once Legacy Sport has confirmed your flights. We'll let you know." };
   if (teams.some((b) => b.deposit_paid_at)) return { error: "One of these teams already has a deposit. Email info@cicyouth.com and we'll sort it." };
   const amount = teams.reduce((s, b) => s + b.deposit_cents, 0);
   if (amount !== g.deposit_cents) throw new Error(`group ${g.id}: deposit ${g.deposit_cents} ≠ teams ${amount}`);
@@ -873,33 +954,20 @@ export async function markGroupPaidByPaymentIntent(pi: any): Promise<boolean> {
 async function groupDepositEmails(g: any, teams: any[]) {
   const page = `${PUBLIC_BASE}/cic-package-group/${g.token}`;
   const ages = teams.map((b) => b.age_group).join(" + ");
-  const rows = teams.map((b) => {
-    const pkg = PACKAGES[b.package_id as keyof typeof PACKAGES]?.name ?? b.package_id;
-    const join = `${PUBLIC_BASE}/cic-join/${b.join_token}`;
-    return `<p><b>${b.age_group}</b> (${pkg}, ${AGE_GROUPS.find((a) => a.id === b.age_group)?.dates ?? ""}) · invoice ${nzd(b.invoice_cents)}<br>
-      Players' link (send to this squad): <a href="${join}">${join}</a><br>
-      Parents' link: <a href="${PUBLIC_BASE}/cic-parents/${b.parents_token}">${PUBLIC_BASE}/cic-parents/${b.parents_token}</a></p>`;
-  }).join("");
+  if (teams.some((b) => b.quarantined)) return;
   await sendEmail({
     to: g.manager_email, from: FROM, replyTo: STAFF_TO,
-    subject: `You're booked: CIC 2027 ${ages}`,
+    subject: `Deposit received: CIC 2027 ${ages}`,
     html: `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#111">
       <p>Kia ora ${esc(g.manager_name.split(" ")[0])},</p>
-      <p>Your ${nzd(g.deposit_cents)} deposit is in, so ${esc(g.club_name)}'s ${teams.length} places at CIC 2027 are held.</p>
-      ${rows}
-      <p>Each team's balance is due in three parts: ${INSTALMENTS.join(", ")}. Whatever a team's players pay comes off that team's balance.</p>
-      <p><b>Your dashboard</b> (all your teams: payments, squads and these links): <a href="${page}">${page}</a></p>
-      <p>The deposit is non-refundable unless CIC cancels the tournament.</p>
-      <p>Questions? Just reply to this email.</p>
+      <p>Your ${nzd(g.deposit_cents)} deposit is in for ${esc(g.club_name)}'s ${teams.length} teams (${ages}). Thank you.</p>
+      <p>Each team's balance is due by 30 April 2027, in instalments if you like (${INSTALMENTS.join(", ")}).</p>
+      <p>Your dashboard: <a href="${page}">${page}</a></p>
       <p>Christchurch International Cup</p></div>`,
   });
   await sendEmail({
     to: STAFF_TO, from: FROM,
-    subject: `New CIC 2027 package booking: ${g.club_name} ${ages} — deposit ${nzd(g.deposit_cents)}`,
-    html: `<p>${esc(g.club_name)} · ${teams.length} teams: ${teams.map((b) => `${b.age_group} (${b.players} players, ${b.staff} staff, invoice ${nzd(b.invoice_cents)})`).join(" · ")}.</p>
-      <p>Deposit ${nzd(g.deposit_cents)} paid in one payment.</p>
-      ${teams[0]?.visa_support === true ? "<p><b>Needs visa support.</b></p>" : teams[0]?.visa_support === false ? "<p>No visa support needed.</p>" : ""}
-      <p>Manager ${esc(g.manager_name)} · ${esc(g.manager_email)} · ${esc(g.manager_phone)}</p>
-      <p>ClubOS → CIC → Packages.</p>`,
+    subject: `Deposit paid: ${g.club_name} ${ages} — ${nzd(g.deposit_cents)}`,
+    html: `<p>${esc(g.club_name)} · ${teams.map((b) => `${b.age_group} (${b.players} players, invoice ${nzd(b.invoice_cents)})`).join(" · ")}. Deposit ${nzd(g.deposit_cents)} paid in one payment.</p><p>ClubOS → CIC → Packages.</p>`,
   });
 }
