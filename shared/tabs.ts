@@ -463,6 +463,9 @@ const siuExtraTabs: TabDef[] = [
   // Performance Hub (2026-11-14): wellness, load, GPS, availability, testing,
   // video — every source in one store. LOCKED below: it holds player health data.
   { slug: "performance", title: "Performance", url: "/admin/performance" },
+  // Southern Front (2026-12): the supporters' group's free membership list,
+  // read live from the group's own database. SIU workspace only.
+  { slug: "southern-front", title: "Southern Front", url: "/admin/southern-front" },
 ];
 
 // CUFC's native retail shop (2026-09) — the third brand on the shop_* engine

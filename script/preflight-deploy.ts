@@ -125,6 +125,7 @@ const CANARIES: Canary[] = [
   // and a deploy that dropped the form would have it posting business expo
   // enquiries into a 404 with nobody the wiser.
   { feature: "football fest admin", path: "/api/admin/football-fest/registrations", expect: [401] },
+  { feature: "southern front", path: "/api/admin/southern-front/members", expect: [401] },
   { feature: "cic lead pipeline",   path: "/api/admin/cic/leads", expect: [401] },
   { feature: "football in schools pipeline", path: "/api/admin/fis/leads", expect: [401] },
   { feature: "football fest form",  path: "/api/public/football-fest/register-interest", method: "OPTIONS", expect: [204] },
@@ -290,6 +291,7 @@ const SOURCE: Record<string, { file: string; needle: string }> = {
   "/api/admin/coding-budget":             { file: "server/coding-budget-routes.ts", needle: "/api/admin/coding-budget" },
   "/api/public/teampay/competition/ethnic-cup-2026": { file: "server/teampay-routes.ts", needle: "/api/public/teampay/competition/:slug" },
   "/api/admin/football-fest/registrations": { file: "server/football-fest-routes.ts", needle: "/api/admin/football-fest/registrations" },
+  "/api/admin/southern-front/members": { file: "server/southern-front-routes.ts", needle: "/api/admin/southern-front/members" },
   "/api/public/football-fest/register-interest": { file: "server/football-fest-routes.ts", needle: "/api/public/football-fest/register-interest" },
   "/api/admin/teampay/overview":          { file: "server/teampay-routes.ts",      needle: "/api/admin/teampay/overview" },
   "/api/public/club-events/club-dinner-2026": { file: "server/club-events-routes.ts", needle: "/api/public/club-events/:slug" },

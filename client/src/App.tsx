@@ -82,6 +82,7 @@ const GroupXeroInvoices = lazy(() => import("@/pages/xero-invoices"));
 const GroupPayouts = lazy(() => import("@/pages/payouts"));
 const AdminLicensing = lazy(() => import("@/pages/admin-licensing"));
 const AdminPerformance = lazy(() => import("@/pages/performance"));
+const SouthernFront = lazy(() => import("@/pages/southern-front"));
 const FilmShare = lazy(() => import("@/pages/film-share"));
 const FilmLibrary = lazy(() => import("@/pages/film-library"));
 const AthleteCheckIn = lazy(() => import("@/pages/athlete").then((m) => ({ default: m.AthleteCheckIn })));
@@ -833,6 +834,7 @@ function AdminRouter() {
       <Route path="/admin/licensing" component={AdminLicensing} />
       <Route path="/admin/performance/players/:contactId" component={AdminPerformance} />
       <Route path="/admin/performance/:section?" component={AdminPerformance} />
+      <Route path="/admin/southern-front" component={SouthernFront} />
       <Route path="/admin/declarations" component={AdminDeclarations} />
       <Route path="/admin/events" component={AdminEvents} />
       <Route path="/admin/membership" component={AdminMembership} />

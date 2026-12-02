@@ -269,6 +269,8 @@ app.use(attributionCookieMiddleware);
   registerTaskBoardRoutes(app);
   const { registerFootballFestRoutes } = await import("./football-fest-routes");
   registerFootballFestRoutes(app);
+  const { registerSouthernFrontRoutes } = await import("./southern-front-routes");
+  registerSouthernFrontRoutes(app);
   const { registerFinanceInsightRoutes } = await import("./finance-insight-routes");
   registerFinanceInsightRoutes(app);
   // Canterbury Sport — the land company's costs, loans, break-even and cash (Daniel only).

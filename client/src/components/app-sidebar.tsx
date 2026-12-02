@@ -325,6 +325,7 @@ const siuNav = [
   { tab: "events", title: "Community Events", url: "/admin/events", icon: Calendar },
   { tab: "membership", title: "Membership", url: "/admin/membership", icon: Crown },
   { tab: "performance", title: "Performance", url: "/admin/performance", icon: Activity, children: PERFORMANCE_CHILDREN },
+  { tab: "southern-front", title: "Southern Front", url: "/admin/southern-front", icon: Users },
 ];
 
 const venueNav = [
