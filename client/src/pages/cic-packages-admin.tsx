@@ -119,7 +119,7 @@ export default function CicPackagesAdmin() {
       )}
 
       {view === "extras-orders" && <ExtrasOrders rows={data?.extrasOrders ?? []} />}
-      {view === "catalogue" && <Catalogue extras={data?.extras ?? []} />}
+      {view === "catalogue" && <Catalogue extras={data?.extras ?? []} interest={data?.interest ?? []} />}
     </div>
   );
 }
@@ -136,8 +136,9 @@ function BookingDetail({ b }: { b: any }) {
   return (
     <div className="space-y-4 bg-white/[0.02] px-4 pb-5 pt-1 sm:px-11">
       <div className="flex flex-wrap gap-2 text-[13px]">
-        <a href={b.teamUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-white/15 px-3 text-white/80">Team page <ExternalLink className="h-3.5 w-3.5" /></a>
+        <a href={b.teamUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-white/15 px-3 text-white/80">Team dashboard <ExternalLink className="h-3.5 w-3.5" /></a>
         {b.joinUrl && <a href={b.joinUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-white/15 px-3 text-white/80">Players' join link <ExternalLink className="h-3.5 w-3.5" /></a>}
+        {data?.parentsUrl && <a href={data.parentsUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-white/15 px-3 text-white/80">Parents' link <ExternalLink className="h-3.5 w-3.5" /></a>}
         <span className="inline-flex min-h-[36px] items-center text-white/50">{b.managerEmail} · {b.managerPhone}</span>
       </div>
       <div className="grid gap-3 sm:grid-cols-4 text-[13px]">
@@ -156,24 +157,34 @@ function BookingDetail({ b }: { b: any }) {
               ))}
             </ul>
           </div>
+          <SquadTable b={b} squad={data.squad ?? []} />
           <div>
-            <div className="text-[12px] font-semibold uppercase tracking-wide text-white/45">Players ({data.players.length}/{b.players})</div>
-            {data.players.length === 0 ? <p className="mt-1 text-[13px] text-white/45">Nobody has registered yet.</p> : (
-              <div className="mt-1 overflow-x-auto">
-                <table className="w-full min-w-[640px] text-[13px]">
-                  <thead className="text-left text-white/45"><tr><th className="py-1 pr-3 font-normal">Player</th><th className="pr-3 font-normal">Born</th><th className="pr-3 font-normal">Parent</th><th className="pr-3 font-normal">Contact</th><th className="font-normal">Medical</th></tr></thead>
-                  <tbody>{data.players.map((p: any) => (
-                    <tr key={p.id} className="border-t border-white/5 text-white/80"><td className="py-1.5 pr-3">{p.first_name} {p.last_name}</td><td className="pr-3">{p.dob ?? "—"}</td><td className="pr-3">{p.guardian_name}</td><td className="pr-3">{p.guardian_email} · {p.guardian_phone}</td><td>{p.medical || "—"}</td></tr>
-                  ))}</tbody>
-                </table>
-              </div>
+            <div className="text-[12px] font-semibold uppercase tracking-wide text-white/45">Team officials ({(data.officials ?? []).length})</div>
+            {(data.officials ?? []).length === 0 ? <p className="mt-1 text-[13px] text-white/45">None listed.</p> : (
+              <ul className="mt-1 space-y-1 text-[13px] text-white/80">{data.officials.map((o: any) => (
+                <li key={o.id}>{o.name} <span className="text-white/45">· {o.role}{o.phone ? ` · ${o.phone}` : ""}{o.email ? ` · ${o.email}` : ""}</span></li>
+              ))}</ul>
+            )}
+          </div>
+          <div>
+            <div className="text-[12px] font-semibold uppercase tracking-wide text-white/45">Parents travelling ({(data.parents ?? []).length})</div>
+            {(data.parents ?? []).length === 0 ? <p className="mt-1 text-[13px] text-white/45">No parents have registered.</p> : (
+              <ul className="mt-1 space-y-2 text-[13px]">{data.parents.map((p: any) => (
+                <li key={p.id} className="rounded-lg border border-white/10 p-2.5 text-white/80">
+                  <div className="flex justify-between gap-3"><span>{p.name} <span className="text-white/45">· {p.adults} adult{p.adults > 1 ? "s" : ""}{p.player_name ? ` · family of ${p.player_name}` : ""}</span></span>
+                    <span className="tabular-nums">{money(p.paid_cents)} <span className="text-white/40">/ {money(p.total_cents)}</span></span></div>
+                  <div className="text-[12px] text-white/45">{p.email} · {p.phone}</div>
+                  {(p.lines ?? []).length > 0 && <div className="mt-1 text-[12px] text-white/60">{p.lines.map((l: any) => `${l.label} (${l.detail})`).join(" · ")}</div>}
+                  {(p.on_request ?? []).length > 0 && <div className="mt-1 text-[12px] text-amber-300">Asked for, no price yet: {p.on_request.join(", ")}</div>}
+                </li>
+              ))}</ul>
             )}
           </div>
           <div>
             <div className="text-[12px] font-semibold uppercase tracking-wide text-white/45">Payments</div>
             {data.payments.length === 0 ? <p className="mt-1 text-[13px] text-white/45">None yet.</p> : (
               <ul className="mt-1 space-y-1 text-[13px]">{data.payments.map((p: any) => (
-                <li key={p.id} className="flex justify-between gap-3 text-white/80"><span>{day(p.paid_at)} · {p.kind}{p.extras_cents ? ` + extras ${money(p.extras_cents)}` : ""}</span><span className="tabular-nums">{money(p.amount_cents + p.extras_cents)}</span></li>
+                <li key={p.id} className="flex justify-between gap-3 text-white/80"><span>{day(p.paid_at)} · {p.kind}{p.extras_cents ? ` + extras ${money(p.extras_cents)}` : ""}</span><span className="tabular-nums">{money(p.amount_cents + p.extras_cents + (p.parent_cents ?? 0))}</span></li>
               ))}</ul>
             )}
           </div>
@@ -204,6 +215,80 @@ function BookingDetail({ b }: { b: any }) {
   );
 }
 
+const PROOF: Record<string, { label: string; cls: string }> = {
+  uploaded: { label: "To check", cls: "text-amber-300" },
+  verified: { label: "Accepted", cls: "text-emerald-300" },
+  rejected: { label: "Asked again", cls: "text-red-300" },
+};
+
+// The squad as staff see it: who is listed, who has registered, and each
+// player's proof of birth. Opening a document is recorded against your name.
+function SquadTable({ b, squad }: { b: any; squad: any[] }) {
+  const qc = useQueryClient();
+  const [reject, setReject] = useState<{ id: number; note: string } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const refresh = () => qc.invalidateQueries({ queryKey: [`/api/admin/cic-packages/bookings/${b.id}`] });
+  const openDoc = useMutation({
+    mutationFn: async (id: number) => (await apiRequest("POST", `/api/admin/cic-packages/docs/${id}/open`, {})).json(),
+    onSuccess: (r: any) => { setErr(null); window.open(r.url, "_blank", "noopener"); },
+    onError: (e: any) => setErr(e.message),
+  });
+  const review = useMutation({
+    mutationFn: async ({ id, body }: { id: number; body: any }) => (await apiRequest("POST", `/api/admin/cic-packages/docs/${id}/review`, body)).json(),
+    onSuccess: () => { setErr(null); setReject(null); refresh(); },
+    onError: (e: any) => setErr(e.message),
+  });
+  const active = squad.filter((p) => !p.withdrawn_at);
+  const registered = active.filter((p) => p.registered_at).length;
+  const btn = "min-h-[32px] rounded-md border border-white/15 px-2 text-[12px] text-white/80";
+  return (
+    <div>
+      <div className="text-[12px] font-semibold uppercase tracking-wide text-white/45">Squad ({active.length}/{b.players} listed · {registered} registered · {active.filter((p) => p.doc_status === "verified").length} proof accepted)</div>
+      {err && <p className="mt-1 text-[13px] text-red-300">{err}</p>}
+      {squad.length === 0 ? <p className="mt-1 text-[13px] text-white/45">Nobody listed or registered yet.</p> : (
+        <div className="mt-1 overflow-x-auto">
+          <table className="w-full min-w-[820px] text-[13px]">
+            <thead className="text-left text-white/45"><tr><th className="py-1 pr-3 font-normal">#</th><th className="pr-3 font-normal">Player</th><th className="pr-3 font-normal">Born</th><th className="pr-3 font-normal">Parent</th><th className="pr-3 font-normal">Medical</th><th className="font-normal">Proof of birth</th></tr></thead>
+            <tbody>{squad.map((p) => (
+              <tr key={p.id} className={`border-t border-white/5 align-top ${p.withdrawn_at ? "text-white/35 line-through" : "text-white/80"}`}>
+                <td className="py-1.5 pr-3 tabular-nums">{p.shirt_number ?? "—"}</td>
+                <td className="pr-3">{p.first_name} {p.last_name}{!p.registered_at && <div className="text-[11px] text-white/40 no-underline">Listed by manager, not registered</div>}</td>
+                <td className="pr-3">{p.dob ?? "—"}{p.over_age && <div className="text-[11px] text-red-300">Older than {b.ageGroup}</div>}</td>
+                <td className="pr-3">{p.guardian_name ?? "—"}{p.guardian_email && <div className="text-[11px] text-white/40">{p.guardian_email} · {p.guardian_phone}</div>}</td>
+                <td className="pr-3">{p.medical || "—"}</td>
+                <td>
+                  {!p.doc_id ? <span className="text-white/40">{p.registered_at ? "Not uploaded" : "—"}</span> : (
+                    <div>
+                      <span className={PROOF[p.doc_status]?.cls}>{p.doc_label} · {PROOF[p.doc_status]?.label}</span>
+                      <span className="text-[11px] text-white/40"> · {day(p.doc_uploaded_at)}{p.doc_reviewed_by ? ` · ${p.doc_reviewed_by}` : ""}</span>
+                      {p.review_note && <div className="text-[11px] text-white/45">"{p.review_note}"</div>}
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {p.doc_has_file && <button className={btn} disabled={openDoc.isPending} onClick={() => openDoc.mutate(p.doc_id)}>Open</button>}
+                        {p.doc_status !== "verified" && <button className={btn} disabled={review.isPending} onClick={() => review.mutate({ id: p.doc_id, body: { status: "verified" } })}>Accept</button>}
+                        {p.doc_status !== "rejected" && <button className={btn} onClick={() => setReject({ id: p.doc_id, note: "" })}>Ask again</button>}
+                      </div>
+                      {reject && reject.id === p.doc_id && (
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          <input className="min-h-[36px] min-w-[220px] flex-1 rounded-md border border-white/10 bg-transparent px-2 text-[13px] text-white" placeholder="What's wrong? The family is emailed this."
+                            value={reject.note} onChange={(e) => setReject({ id: p.doc_id, note: e.target.value })} />
+                          <button className="min-h-[36px] rounded-md bg-amber-400 px-3 text-[12px] font-semibold text-black disabled:opacity-40" disabled={!reject.note.trim() || review.isPending}
+                            onClick={() => review.mutate({ id: p.doc_id, body: { status: "rejected", note: reject.note } })}>Send</button>
+                          <button className="min-h-[36px] px-2 text-[12px] text-white/50" onClick={() => setReject(null)}>Cancel</button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+      <p className="mt-1 text-[11px] text-white/35">Proof of birth is a child's identity document. Each time one is opened, who opened it is recorded.</p>
+    </div>
+  );
+}
+
 function ExtrasOrders({ rows }: { rows: any[] }) {
   if (!rows.length) return <p className="mt-6 text-white/50">No extras bought yet.</p>;
   const tally = new Map<string, number>();
@@ -228,9 +313,9 @@ function ExtrasOrders({ rows }: { rows: any[] }) {
   );
 }
 
-const CATS = [["promo", "Packs & promotions"], ["merch", "Merch"], ["meal", "Victoria Foods meals"], ["experience", "Attractions"]] as const;
+const CATS = [["promo", "Packs & promotions"], ["merch", "Merch"], ["video", "Video"], ["photo", "Photo"], ["design", "Graphic design"], ["meal", "Victoria Foods meals"], ["experience", "Attractions"]] as const;
 
-function Catalogue({ extras }: { extras: any[] }) {
+function Catalogue({ extras, interest }: { extras: any[]; interest: any[] }) {
   const qc = useQueryClient();
   const [err, setErr] = useState<string | null>(null);
   const save = useMutation({
@@ -243,7 +328,15 @@ function Catalogue({ extras }: { extras: any[] }) {
   });
   return (
     <div className="mt-4 space-y-3">
-      <p className="text-[13px] text-white/50">What players can add on their own page. Leave the price blank to keep an item off sale. Changes show on players' pages straight away.</p>
+      <p className="text-[13px] text-white/50">What players are led through after they register. An item with no price is never sold: families see "price to be confirmed" and can ask to be told. Type a price to put it on sale. Changes show straight away.</p>
+      {interest.some((i) => i.n > 0) && (
+        <div className="rounded-xl border border-white/10 p-4">
+          <div className="text-[12px] font-semibold uppercase tracking-wide text-white/45">Asked to be told (no price yet)</div>
+          <ul className="mt-2 grid gap-1 text-[14px] sm:grid-cols-2">{interest.filter((i) => i.n > 0).map((i) => (
+            <li key={i.id} className="flex justify-between gap-3 text-white/85"><span>{i.name}</span><span className="tabular-nums">{i.n} famil{i.n === 1 ? "y" : "ies"}</span></li>
+          ))}</ul>
+        </div>
+      )}
       {err && <p className="text-[13px] text-red-300">{err}</p>}
       {extras.map((x) => <ExtraRow key={x.id} x={x} onSave={(body) => save.mutate({ id: x.id, body })} />)}
       <ExtraRow x={null} onSave={(body) => save.mutate({ body })} />

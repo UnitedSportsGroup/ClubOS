@@ -31,13 +31,13 @@ import {
 export const CIC_ORG_ID = 5;
 export const PUBLIC_BASE = "https://join.cicyouth.com";
 const TRIP_PRICES_URL = "https://packages.cicyouth.com/packages/trip-prices.json";
-const FROM = "Christchurch International Cup <noreply@cicyouth.com>";
-const STAFF_TO = "info@cicyouth.com";
+export const FROM = "Christchurch International Cup <noreply@cicyouth.com>";
+export const STAFF_TO = "info@cicyouth.com";
 
-const token = () => crypto.randomBytes(16).toString("hex");
-const isToken = (t: string) => /^[a-f0-9]{32}$/.test(t);
-const c = (dollars: number) => Math.round(dollars * 100);
-const q = (text: string, params: any[] = []) => pool.query(text, params);
+export const token = () => crypto.randomBytes(16).toString("hex");
+export const isToken = (t: string) => /^[a-f0-9]{32}$/.test(t);
+export const c = (dollars: number) => Math.round(dollars * 100);
+export const q = (text: string, params: any[] = []) => pool.query(text, params);
 
 // ── the checked prices the page was built from ───────────────────────────────
 let tripCache: { at: number; tp: TripPrices } | null = null;
@@ -77,7 +77,7 @@ export function priceBooking(input: QuoteInput, tp: TripPrices) {
 }
 
 /** What has been paid toward the balance, and what is due when. */
-function money(b: any, paidTowardCents: number) {
+export function money(b: any, paidTowardCents: number) {
   const balance = b.invoice_cents - b.deposit_cents;
   const outstanding = Math.max(0, b.invoice_cents - paidTowardCents);
   const schedule = INSTALMENTS.map((label, i) => {
@@ -89,13 +89,13 @@ function money(b: any, paidTowardCents: number) {
   return { balanceCents: balance, paidTowardCents, outstandingCents: outstanding, schedule, next };
 }
 
-function status(b: any): "held" | "expired" | "booked" | "cancelled" {
+export function status(b: any): "held" | "expired" | "booked" | "cancelled" {
   if (b.cancelled_at) return "cancelled";
   if (!b.deposit_paid_at) return new Date(b.expires_at).getTime() < Date.now() ? "expired" : "held";
   return "booked";
 }
 
-async function paidToward(bookingId: number): Promise<number> {
+export async function paidToward(bookingId: number): Promise<number> {
   const r = await q(`SELECT coalesce(sum(amount_cents),0)::int AS s FROM cic_pkg_payments WHERE booking_id=$1 AND paid_at IS NOT NULL`, [bookingId]);
   return r.rows[0].s;
 }
@@ -111,8 +111,8 @@ export function rateLimited(key: string, max = 10): boolean {
   return false;
 }
 
-const clean = (v: any, max = 200) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
-const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
+export const clean = (v: any, max = 200) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+export const emailOk = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
 
 // ── 1. book (from the page) ──────────────────────────────────────────────────
 export async function createBooking(body: any): Promise<{ error?: string; url?: string }> {
@@ -143,20 +143,21 @@ export async function createBooking(body: any): Promise<{ error?: string; url?: 
       (organization_id, token, join_token, club_name, team_name, manager_name, manager_email, manager_phone,
        origin, package_id, age_group, players, staff, adults, input, lines, prices_checked_at,
        total_cents, flights_cents, invoice_cents, deposit_cents, per_player_cents, player_share_cents, per_adult_cents,
-       terms_accepted_at, expires_at, source, quarantined, visa_support)
+       terms_accepted_at, expires_at, source, quarantined, visa_support, parents_token)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,now(),
-             now() + ($25 || ' days')::interval, $26, $27, $28)`,
+             now() + ($25 || ' days')::interval, $26, $27, $28, $29)`,
     [CIC_ORG_ID, t, token(), clubName, clean(body.teamName) || null, managerName, managerEmail, managerPhone,
      input.origin, input.pkg, input.age, input.players, input.staff, input.adults,
      JSON.stringify(input), JSON.stringify(m.quote.lines), tp.checkedAt ?? null,
      m.totalCents, m.flightsCents, m.invoiceCents, m.depositCents, m.perPlayerCents, m.playerShareCents, m.perAdultCents,
-     String(QUOTE_HOLD_DAYS), clean(body.source, 500) || null, quarantined, input.origin === "overseas" ? visaSupport : null],
+     String(QUOTE_HOLD_DAYS), clean(body.source, 500) || null, quarantined, input.origin === "overseas" ? visaSupport : null, token()],
   );
-  return { url: `${PUBLIC_BASE}/cic-package/${t}` };
+  // ?welcome=1 shows the confirmation screen once, then the dashboard.
+  return { url: `${PUBLIC_BASE}/cic-package/${t}?welcome=1` };
 }
 
 // ── 2. the manager's page ────────────────────────────────────────────────────
-async function bookingByToken(t: string) {
+export async function bookingByToken(t: string) {
   if (!isToken(t)) return null;
   const r = await q(`SELECT * FROM cic_pkg_bookings WHERE token=$1`, [t]);
   return r.rows[0] ?? null;
@@ -231,20 +232,22 @@ export async function startManagerPayment(t: string, kind: PayKind) {
   });
 }
 
-async function createPayment(o: {
-  booking: any; kind: PayKind | "player"; amountCents: number; extrasCents: number; items: any[];
+export async function createPayment(o: {
+  booking: any; kind: PayKind | "player" | "parent"; amountCents: number; extrasCents: number; items: any[];
   playerId: number | null; email: string; name: string; phone?: string; description: string;
+  parentId?: number | null; parentCents?: number;
 }) {
-  const total = o.amountCents + o.extrasCents;
+  const parentId = o.parentId ?? null, parentCents = o.parentCents ?? 0;
+  const total = o.amountCents + o.extrasCents + parentCents;
   // Reuse an unpaid attempt for the same thing in the last half hour (a double
   // tap or a reload must not mint a second charge to confirm).
   const itemsJson = JSON.stringify(o.items);
   const prev = await q(
     `SELECT id, stripe_payment_intent_id FROM cic_pkg_payments
       WHERE booking_id=$1 AND kind=$2 AND player_id IS NOT DISTINCT FROM $3 AND amount_cents=$4 AND extras_cents=$5
-        AND items=$6::jsonb AND paid_at IS NULL AND stripe_payment_intent_id IS NOT NULL AND created_at > now() - interval '30 minutes'
+        AND items=$6::jsonb AND parent_id IS NOT DISTINCT FROM $7 AND parent_cents=$8 AND paid_at IS NULL AND stripe_payment_intent_id IS NOT NULL AND created_at > now() - interval '30 minutes'
       ORDER BY id DESC LIMIT 1`,
-    [o.booking.id, o.kind, o.playerId, o.amountCents, o.extrasCents, itemsJson],
+    [o.booking.id, o.kind, o.playerId, o.amountCents, o.extrasCents, itemsJson, parentId, parentCents],
   );
   if (prev.rows[0]) {
     const pi = await retrievePaymentIntent(prev.rows[0].stripe_payment_intent_id);
@@ -253,9 +256,9 @@ async function createPayment(o: {
     }
   }
   const ins = await q(
-    `INSERT INTO cic_pkg_payments (booking_id, player_id, kind, amount_cents, extras_cents, items)
-     VALUES ($1,$2,$3,$4,$5,$6::jsonb) RETURNING id`,
-    [o.booking.id, o.playerId, o.kind, o.amountCents, o.extrasCents, itemsJson],
+    `INSERT INTO cic_pkg_payments (booking_id, player_id, kind, amount_cents, extras_cents, items, parent_id, parent_cents)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8) RETURNING id`,
+    [o.booking.id, o.playerId, o.kind, o.amountCents, o.extrasCents, itemsJson, parentId, parentCents],
   );
   const paymentId = ins.rows[0].id as number;
   let customerId: string | undefined;
@@ -297,7 +300,7 @@ export async function confirmManagerPayment(t: string, paymentId: number) {
 async function markPaid(paymentId: number, piId: string): Promise<boolean> {
   const r = await q(
     `UPDATE cic_pkg_payments SET paid_at=now() WHERE id=$1 AND stripe_payment_intent_id=$2 AND paid_at IS NULL
-     RETURNING booking_id, kind, amount_cents, extras_cents, player_id, items`,
+     RETURNING booking_id, kind, amount_cents, extras_cents, player_id, items, parent_id, parent_cents`,
     [paymentId, piId],
   );
   const p = r.rows[0];
@@ -309,6 +312,7 @@ async function markPaid(paymentId: number, piId: string): Promise<boolean> {
     );
     if (u.rows[0]) await depositEmails(u.rows[0]).catch((e) => console.error("[cic-packages] deposit email:", e));
   }
+  if (p.kind === "parent") await parentPaidEmail(p).catch((e) => console.error("[cic-packages] parent email:", e));
   return true;
 }
 
@@ -318,8 +322,24 @@ export async function markPaidByPaymentIntent(pi: any): Promise<boolean> {
   return markPaid(id, pi.id);
 }
 
-const nzd = (cents: number) => "$" + (cents / 100).toLocaleString("en-NZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]!));
+export const nzd = (cents: number) => "$" + (cents / 100).toLocaleString("en-NZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]!));
+
+async function parentPaidEmail(p: any) {
+  const r = await q(
+    `SELECT pa.*, b.club_name, b.age_group FROM cic_pkg_parents pa JOIN cic_pkg_bookings b ON b.id=pa.booking_id WHERE pa.id=$1`, [p.parent_id]);
+  const pa = r.rows[0];
+  if (!pa) return;
+  await sendEmail({
+    to: STAFF_TO, from: FROM,
+    subject: `CIC 2027 parents: ${pa.name} paid ${nzd(p.parent_cents + p.extras_cents)} (${pa.club_name} ${pa.age_group})`,
+    html: `<p>${esc(pa.name)} · ${pa.adults} adult${pa.adults > 1 ? "s" : ""} travelling with ${esc(pa.club_name)} ${pa.age_group}${pa.player_name ? ` (family of ${esc(pa.player_name)})` : ""}.</p>
+      <p>Their trip: ${nzd(pa.total_cents)}. This payment: ${nzd(p.parent_cents)} toward the trip${p.extras_cents ? `, ${nzd(p.extras_cents)} add-ons` : ""}.</p>
+      <ul>${(pa.lines ?? []).map((l: any) => `<li>${esc(l.label)}: ${esc(l.detail ?? "")}</li>`).join("")}</ul>
+      ${(pa.on_request ?? []).length ? `<p>Asked for, no price yet: ${esc(pa.on_request.join(", "))}.</p>` : ""}
+      <p>${esc(pa.email)} · ${esc(pa.phone)}</p><p>ClubOS → CIC → Packages.</p>`,
+  });
+}
 
 async function depositEmails(b: any) {
   const page = `${PUBLIC_BASE}/cic-package/${b.token}`;
@@ -334,8 +354,9 @@ async function depositEmails(b: any) {
     html: `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#111">
       <p>Kia ora ${esc(b.manager_name.split(" ")[0])},</p>
       <p>Your ${nzd(b.deposit_cents)} deposit is in, so ${esc(b.club_name)}'s ${b.age_group} place at CIC 2027 is held.</p>
-      <p><b>Your team page</b> (keep this link, it's how you pay and see who has registered):<br><a href="${page}">${page}</a></p>
-      <p><b>Send this link to your players</b> so each one registers, pays their share and adds any extras:<br><a href="${join}">${join}</a></p>
+      <p><b>Your team dashboard</b> (keep this link: payments, your squad, and the links to send out):<br><a href="${page}">${page}</a></p>
+      <p><b>Players' link</b>: each player registers, uploads proof of birth, pays their share and picks any add-ons:<br><a href="${join}">${join}</a></p>
+      <p><b>Parents' link</b>: parents travelling to watch choose their own stay, meals and experiences:<br><a href="${PUBLIC_BASE}/cic-parents/${b.parents_token}">${PUBLIC_BASE}/cic-parents/${b.parents_token}</a></p>
       <p>The ${nzd(balance)} balance is due in three parts: ${INSTALMENTS.map((m) => `${m} (${nzd(each)})`).join(", ")}. Whatever your players pay comes off it.</p>
       <p>The deposit is non-refundable unless CIC cancels the tournament.</p>
       <p>Questions? Just reply to this email.</p>
@@ -353,7 +374,7 @@ async function depositEmails(b: any) {
 }
 
 // ── 3. the players' join link ────────────────────────────────────────────────
-async function bookingByJoin(t: string) {
+export async function bookingByJoin(t: string) {
   if (!isToken(t)) return null;
   const r = await q(`SELECT * FROM cic_pkg_bookings WHERE join_token=$1 AND deposit_paid_at IS NOT NULL AND cancelled_at IS NULL`, [t]);
   return r.rows[0] ?? null;
@@ -374,7 +395,14 @@ export async function getJoin(t: string) {
   const b = await bookingByJoin(t);
   if (!b) return null;
   const n = (await q(`SELECT count(*)::int AS n FROM cic_pkg_players WHERE booking_id=$1 AND withdrawn_at IS NULL`, [b.id])).rows[0].n;
+  // Players the manager has listed who have not registered yet: first name and
+  // an initial only, so a family can pick themselves instead of taking a new place.
+  const listed = (await q(
+    `SELECT id, first_name, last_name, shirt_number FROM cic_pkg_players
+      WHERE booking_id=$1 AND withdrawn_at IS NULL AND registered_at IS NULL ORDER BY last_name, first_name`, [b.id],
+  )).rows.map((p: any) => ({ id: p.id, label: `${p.first_name} ${String(p.last_name).slice(0, 1)}.${p.shirt_number != null ? ` (#${p.shirt_number})` : ""}` }));
   return {
+    listed,
     clubName: b.club_name, teamName: b.team_name, ageGroup: b.age_group,
     dates: AGE_GROUPS.find((a) => a.id === b.age_group)?.dates ?? "",
     packageName: PACKAGES[b.package_id as keyof typeof PACKAGES]?.name ?? b.package_id,
@@ -382,14 +410,15 @@ export async function getJoin(t: string) {
   };
 }
 
-export async function registerPlayer(t: string, body: any) {
-  const b = await bookingByJoin(t);
-  if (!b) return { error: "not_found" as const };
-  const first = clean(body.firstName, 80), last = clean(body.lastName, 80);
-  const guardianName = clean(body.guardianName, 120);
-  const guardianEmail = clean(body.guardianEmail).toLowerCase();
-  const guardianPhone = clean(body.guardianPhone, 40);
-  const dob = /^\d{4}-\d{2}-\d{2}$/.test(String(body.dateOfBirth || "")) ? String(body.dateOfBirth) : null;
+/** What a family types about a player; shared by the squad link and a player's own link. */
+export function playerDetails(body: any): { error: string } | {
+  first: string; last: string; dob: string; guardianName: string; guardianEmail: string; guardianPhone: string; medical: string | null;
+} {
+  const first = clean(body?.firstName, 80), last = clean(body?.lastName, 80);
+  const guardianName = clean(body?.guardianName, 120);
+  const guardianEmail = clean(body?.guardianEmail).toLowerCase();
+  const guardianPhone = clean(body?.guardianPhone, 40);
+  const dob = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.dateOfBirth || "")) ? String(body.dateOfBirth) : null;
   if (!first || !last) return { error: "Please add the player's first and last name." };
   if (!dob) return { error: "Please add the player's date of birth." };
   const y = Number(dob.slice(0, 4));
@@ -397,33 +426,72 @@ export async function registerPlayer(t: string, body: any) {
   if (!guardianName) return { error: "Please add a parent or guardian's name." };
   if (!emailOk(guardianEmail)) return { error: "Please check the parent's email address." };
   if (guardianPhone.replace(/\D/g, "").length < 6) return { error: "Please add a parent's mobile number." };
-  const pt = token();
-  try {
-    await q(
-      `INSERT INTO cic_pkg_players (booking_id, token, first_name, last_name, date_of_birth, guardian_name, guardian_email, guardian_phone, medical, shirt_size)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [b.id, pt, first, last, dob, guardianName, guardianEmail, guardianPhone, clean(body.medical, 1000) || null, clean(body.shirtSize, 20) || null],
+  return { first, last, dob, guardianName, guardianEmail, guardianPhone, medical: clean(body?.medical, 1000) || null };
+}
+
+/** The family's way back in. Bounded: one per squad place, and the link that reaches this is a secret. */
+export async function playerWelcomeEmail(b: any, p: { token: string; first: string; guardianName: string; guardianEmail: string }) {
+  const page = `${PUBLIC_BASE}/cic-player/${p.token}`;
+  await sendEmail({
+    to: p.guardianEmail, from: FROM, replyTo: STAFF_TO,
+    subject: `${p.first} is registered for CIC 2027 (${b.club_name} ${b.age_group})`,
+    html: `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#111">
+      <p>Kia ora ${esc(p.guardianName.split(" ")[0])},</p>
+      <p>${esc(p.first)} is registered with ${esc(b.team_name || b.club_name)} for the Christchurch International Cup 2027.</p>
+      <p><b>${esc(p.first)}'s page</b> (keep this link: upload proof of birth, pay your share, add extras):<br><a href="${page}">${page}</a></p>
+      <p>Questions? Just reply to this email.</p>
+      <p>Christchurch International Cup</p></div>`,
+  });
+}
+
+export async function registerPlayer(t: string, body: any) {
+  const b = await bookingByJoin(t);
+  if (!b) return { error: "not_found" as const };
+  const d = playerDetails(body);
+  if ("error" in d) return d;
+  let pt: string;
+  const claimId = Number(body?.claimId);
+  if (Number.isInteger(claimId) && claimId > 0) {
+    // A player the manager listed: the family fills in the same place, once.
+    const r = await q(
+      `UPDATE cic_pkg_players SET first_name=$1, last_name=$2, date_of_birth=$3, guardian_name=$4, guardian_email=$5, guardian_phone=$6,
+              medical=$7, registered_at=now(), updated_at=now()
+        WHERE id=$8 AND booking_id=$9 AND registered_at IS NULL AND withdrawn_at IS NULL RETURNING token`,
+      [d.first, d.last, d.dob, d.guardianName, d.guardianEmail, d.guardianPhone, d.medical, claimId, b.id],
     );
-  } catch (e: any) {
-    if (String(e?.message).includes("cic_pkg_squad_full")) return { error: `All ${b.players} places in this squad are taken. Ask your team manager.` };
-    throw e;
+    if (!r.rows[0]) return { error: "That player is already registered. If that wasn't you, ask your team manager." };
+    pt = r.rows[0].token;
+  } else {
+    pt = token();
+    try {
+      await q(
+        `INSERT INTO cic_pkg_players (booking_id, token, first_name, last_name, date_of_birth, guardian_name, guardian_email, guardian_phone, medical, registered_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())`,
+        [b.id, pt, d.first, d.last, d.dob, d.guardianName, d.guardianEmail, d.guardianPhone, d.medical],
+      );
+    } catch (e: any) {
+      if (String(e?.message).includes("cic_pkg_squad_full")) return { error: `All ${b.players} places in this squad are taken. Ask your team manager.` };
+      throw e;
+    }
   }
+  await playerWelcomeEmail(b, { token: pt, first: d.first, guardianName: d.guardianName, guardianEmail: d.guardianEmail })
+    .catch((e) => console.error("[cic-packages] player email:", e));
   return { url: `${PUBLIC_BASE}/cic-player/${pt}` };
 }
 
 // ── 4. a player's own page ───────────────────────────────────────────────────
-async function playerByToken(t: string) {
+export async function playerByToken(t: string) {
   if (!isToken(t)) return null;
   const r = await q(
     `SELECT p.*, b.id AS b_id FROM cic_pkg_players p JOIN cic_pkg_bookings b ON b.id=p.booking_id
-      WHERE p.token=$1 AND b.cancelled_at IS NULL`, [t],
+      WHERE p.token=$1 AND b.cancelled_at IS NULL AND b.deposit_paid_at IS NOT NULL AND p.withdrawn_at IS NULL`, [t],
   );
   if (!r.rows[0]) return null;
   const b = (await q(`SELECT * FROM cic_pkg_bookings WHERE id=$1`, [r.rows[0].booking_id])).rows[0];
   return { player: r.rows[0], booking: b };
 }
 
-async function playerSharePaid(playerId: number) {
+export async function playerSharePaid(playerId: number) {
   const r = await q(`SELECT coalesce(sum(amount_cents),0)::int AS s FROM cic_pkg_payments WHERE player_id=$1 AND paid_at IS NOT NULL`, [playerId]);
   return r.rows[0].s as number;
 }
@@ -453,6 +521,7 @@ export async function startPlayerPayment(t: string, body: any) {
   const f = await playerByToken(t);
   if (!f) return { error: "not_found" as const };
   const { player: p, booking: b } = f;
+  if (!p.registered_at) return { error: "Register first, then you can pay." };
   const sharePaid = await playerSharePaid(p.id);
   const m = money(b, await paidToward(b.id));
   const shareDue = Math.max(0, Math.min(b.player_share_cents - sharePaid, m.outstandingCents));
@@ -531,7 +600,10 @@ export async function adminDetail(orgId: number, id: number) {
 export async function adminExtrasOrders(orgId: number) {
   const r = await q(
     `SELECT x.paid_at, x.items, b.club_name, b.age_group, p.first_name, p.last_name, p.guardian_email, p.guardian_phone
-       FROM cic_pkg_payments x JOIN cic_pkg_bookings b ON b.id=x.booking_id JOIN cic_pkg_players p ON p.id=x.player_id
+       FROM cic_pkg_payments x JOIN cic_pkg_bookings b ON b.id=x.booking_id
+       LEFT JOIN cic_pkg_players pl ON pl.id=x.player_id LEFT JOIN cic_pkg_parents pa ON pa.id=x.parent_id
+       CROSS JOIN LATERAL (SELECT coalesce(pl.first_name, pa.name) AS first_name, coalesce(pl.last_name, CASE WHEN pa.id IS NOT NULL THEN '(parent)' END) AS last_name,
+                                  coalesce(pl.guardian_email, pa.email) AS guardian_email, coalesce(pl.guardian_phone, pa.phone) AS guardian_phone) p
       WHERE b.organization_id=$1 AND x.paid_at IS NOT NULL AND x.extras_cents > 0 ORDER BY x.paid_at DESC`, [orgId],
   );
   return r.rows.flatMap((row: any) => (row.items ?? []).map((it: any) => ({
@@ -631,13 +703,13 @@ export async function createGroupBooking(body: any): Promise<{ error?: string; u
           (organization_id, token, join_token, club_name, team_name, manager_name, manager_email, manager_phone,
            origin, package_id, age_group, players, staff, adults, input, lines, prices_checked_at,
            total_cents, flights_cents, invoice_cents, deposit_cents, per_player_cents, player_share_cents, per_adult_cents,
-           terms_accepted_at, expires_at, source, quarantined, group_id, visa_support)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,now(),$25,$26,$27,$28,$29)`,
+           terms_accepted_at, expires_at, source, quarantined, group_id, visa_support, parents_token)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,now(),$25,$26,$27,$28,$29,$30)`,
         [CIC_ORG_ID, token(), token(), clubName, `${clubName} ${input.age}`, managerName, managerEmail, managerPhone,
          input.origin, input.pkg, input.age, input.players, input.staff, input.adults,
          JSON.stringify(input), JSON.stringify(m.quote.lines), tp.checkedAt ?? null,
          m.totalCents, m.flightsCents, m.invoiceCents, m.depositCents, m.perPlayerCents, m.playerShareCents, m.perAdultCents,
-         g.rows[0].expires_at, clean(body.source, 500) || null, quarantined, groupId, input.origin === "overseas" ? visaSupport : null],
+         g.rows[0].expires_at, clean(body.source, 500) || null, quarantined, groupId, input.origin === "overseas" ? visaSupport : null, token()],
       );
     }
     await db.query("COMMIT");
@@ -647,7 +719,7 @@ export async function createGroupBooking(body: any): Promise<{ error?: string; u
   } finally {
     db.release();
   }
-  return { url: `${PUBLIC_BASE}/cic-package-group/${gt}` };
+  return { url: `${PUBLIC_BASE}/cic-package-group/${gt}?welcome=1` };
 }
 
 async function groupByToken(t: string) {
@@ -672,7 +744,7 @@ export async function getGroup(t: string) {
   for (const b of teams) {
     const m = money(b, await paidToward(b.id));
     out.push({
-      ...publicBooking(b, m),
+      ...publicBooking(b, m), token: b.token,
       teamUrl: `${PUBLIC_BASE}/cic-package/${b.token}`,
       joinUrl: b.deposit_paid_at ? `${PUBLIC_BASE}/cic-join/${b.join_token}` : null,
     });
@@ -803,11 +875,10 @@ async function groupDepositEmails(g: any, teams: any[]) {
   const ages = teams.map((b) => b.age_group).join(" + ");
   const rows = teams.map((b) => {
     const pkg = PACKAGES[b.package_id as keyof typeof PACKAGES]?.name ?? b.package_id;
-    const team = `${PUBLIC_BASE}/cic-package/${b.token}`;
     const join = `${PUBLIC_BASE}/cic-join/${b.join_token}`;
     return `<p><b>${b.age_group}</b> (${pkg}, ${AGE_GROUPS.find((a) => a.id === b.age_group)?.dates ?? ""}) · invoice ${nzd(b.invoice_cents)}<br>
-      Team page (pay instalments, see who has registered): <a href="${team}">${team}</a><br>
-      Players' link (send to this squad): <a href="${join}">${join}</a></p>`;
+      Players' link (send to this squad): <a href="${join}">${join}</a><br>
+      Parents' link: <a href="${PUBLIC_BASE}/cic-parents/${b.parents_token}">${PUBLIC_BASE}/cic-parents/${b.parents_token}</a></p>`;
   }).join("");
   await sendEmail({
     to: g.manager_email, from: FROM, replyTo: STAFF_TO,
@@ -817,7 +888,7 @@ async function groupDepositEmails(g: any, teams: any[]) {
       <p>Your ${nzd(g.deposit_cents)} deposit is in, so ${esc(g.club_name)}'s ${teams.length} places at CIC 2027 are held.</p>
       ${rows}
       <p>Each team's balance is due in three parts: ${INSTALMENTS.join(", ")}. Whatever a team's players pay comes off that team's balance.</p>
-      <p>All your teams in one place: <a href="${page}">${page}</a></p>
+      <p><b>Your dashboard</b> (all your teams: payments, squads and these links): <a href="${page}">${page}</a></p>
       <p>The deposit is non-refundable unless CIC cancels the tournament.</p>
       <p>Questions? Just reply to this email.</p>
       <p>Christchurch International Cup</p></div>`,

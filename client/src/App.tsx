@@ -245,6 +245,8 @@ const CicPackageTeamPage = lazy(() => import("@/pages/cic-packages/team"));
 const CicPackageGroupPage = lazy(() => import("@/pages/cic-packages/group"));
 const CicPackageJoinPage = lazy(() => import("@/pages/cic-packages/join"));
 const CicPackagePlayerPage = lazy(() => import("@/pages/cic-packages/player"));
+const CicPackageParentsPage = lazy(() => import("@/pages/cic-packages/parents"));
+const CicPackageParentPage = lazy(() => import("@/pages/cic-packages/parents").then((m) => ({ default: m.CicPackageParentPage })));
 const TeampayEnterPage = lazy(() => import("@/pages/teampay/enter"));
 const TeampayDashboard = lazy(() => import("@/pages/teampay/dashboard"));
 const TeampayPlayerPage = lazy(() => import("@/pages/teampay/player"));
@@ -1111,6 +1113,8 @@ function App() {
             <Route path="/cic-package-group/:token" component={CicPackageGroupPage} />
             <Route path="/cic-join/:token" component={CicPackageJoinPage} />
             <Route path="/cic-player/:token" component={CicPackagePlayerPage} />
+            <Route path="/cic-parents/:token" component={CicPackageParentsPage} />
+            <Route path="/cic-parent/:token" component={CicPackageParentPage} />
             <Route path="/fill-in/reply/:token" component={TeampayHoldPage} />
             <Route path="/fill-in/:slug" component={TeampayFillinPage} />
             {/* CIC Skills Challenge registration (join.cicyouth.com) */}

@@ -124,6 +124,22 @@ async function resolve(host: string, path: string): Promise<Omit<LinkPreview, "u
     };
   }
 
+  // CIC 2027 packages: the two links a team manager sends out say whose team they are for.
+  if ((seg[0] === "cic-join" || seg[0] === "cic-parents") && seg[1] && /^[a-f0-9]{32}$/.test(seg[1])) {
+    const cic = "Christchurch International Cup";
+    const b = await one(
+      `select club_name, team_name, age_group from cic_pkg_bookings where ${seg[0] === "cic-join" ? "join_token" : "parents_token"} = $1 and deposit_paid_at is not null and cancelled_at is null`, [seg[1]]);
+    if (!b) return { title: `CIC 2027 · ${cic}`, description: "This link isn't active.", siteName: cic, image: abs(brand.logo), noindex: true };
+    const team = b.team_name || b.club_name;
+    return seg[0] === "cic-join"
+      ? { title: `Register for ${team} · CIC 2027`, description: `${b.age_group} squad registration: your player's details, proof of birth and your share of the trip.`, siteName: cic, image: abs(brand.logo), noindex: true }
+      : { title: `Come and watch ${team} · CIC 2027`, description: `Parents and family: choose your stay, meals and Christchurch experiences for the ${b.age_group} dates.`, siteName: cic, image: abs(brand.logo), noindex: true };
+  }
+  // A team's dashboard or a family's own page: private, so it names nothing.
+  if (["cic-package", "cic-package-group", "cic-player", "cic-parent"].includes(seg[0])) {
+    return { title: "CIC 2027 · Christchurch International Cup", description: "Your Christchurch International Cup 2027 booking.", siteName: "Christchurch International Cup", image: abs(brand.logo), noindex: true };
+  }
+
   // A ticketed event.
   if (seg[0] === "events" && seg[1] && SLUG.test(seg[1])) {
     const e = await one(`select name, tagline, description, venue_name, starts_at, organization_id from club_events where slug = $1 order by starts_at desc nulls last limit 1`, [seg[1]]);
