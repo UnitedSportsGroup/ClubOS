@@ -192,8 +192,13 @@ export const ADD_ONS: AddOn[] = [
     child: { amount: null, basis: "est" }, adult: { amount: null, basis: "est" },
   },
   {
-    id: "lonestar", name: "Team dinner night", partner: "Lone Star", photo: null,
+    id: "lonestar", name: "Team dinner at Lone Star", partner: "Lone Star", photo: null,
     blurb: "One evening out together at Lone Star. Still being agreed.",
+    child: { amount: null, basis: "est" }, adult: { amount: null, basis: "est" },
+  },
+  {
+    id: "tavernharewood", name: "Team dinner at Tavern Harewood", partner: "Tavern Harewood", photo: null,
+    blurb: "One evening out together at Tavern Harewood. Still being agreed.",
     child: { amount: null, basis: "est" }, adult: { amount: null, basis: "est" },
   },
 ];
