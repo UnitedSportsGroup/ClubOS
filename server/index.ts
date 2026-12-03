@@ -504,6 +504,8 @@ app.use(attributionCookieMiddleware);
   // NZ Post eShip: push paid delivery orders, read tracking back. Off with no keys.
   const { startEshipCron } = await import("./eship");
   startEshipCron();
+  const { startCampShirtOrdersCron } = await import("./camp-shirt-orders");
+  startCampShirtOrdersCron();
 
   // United Prints: 24h upload-reminder cron.
   const { startPrintCron } = await import("./print-cron");
