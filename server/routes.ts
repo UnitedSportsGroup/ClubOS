@@ -1,4 +1,5 @@
 import { bankDebitAllowed, BANK_DEBIT_METHOD_TYPES } from "@shared/academy-payment-plan";
+import { cugcTrialDay } from "@shared/cugc-trial-days";
 import { removeRegistration, restoreRegistration, removalHistory, RemovalError } from "./registration-removal";
 import { cleanTemplate, openLinkProblems, isPublished, brandKeyOf, slugOf, ESIGN_BRANDS, ESIGN_BRAND_LABELS, ESIGN_BRAND_FOR_ORG_SLUG } from "@shared/esign-template";
 import { draftEsignTemplate } from "./esign-template-ai";
@@ -26570,8 +26571,11 @@ export async function registerRoutes(
     setCugcCors(req, res);
     try {
       const programSlug = String(req.body.programSlug || "").trim();
-      const sessionLabel = String(req.body.sessionLabel || "").trim().slice(0, 80);
-      const sessionDate = String(req.body.sessionDate || "").trim();
+      // A one-off trial day (shared/cugc-trial-days.ts) fixes its own date,
+      // time and places — never taken from the browser.
+      const trial = cugcTrialDay(programSlug);
+      const sessionLabel = trial ? trial.label : String(req.body.sessionLabel || "").trim().slice(0, 80);
+      const sessionDate = trial ? trial.date : String(req.body.sessionDate || "").trim();
       const childName = String(req.body.childName || "").trim().slice(0, 80);
       const parentName = String(req.body.parentName || "").trim().slice(0, 80);
       const email = String(req.body.email || "").trim().slice(0, 120);
@@ -26587,7 +26591,7 @@ export async function registerRoutes(
       if (dobError) return res.status(400).json({ message: dobError });
       const childAge = ageFromDob(childDob, nzTodayIso());
 
-      const program = CUGC_PROGRAMS.find((p) => p.slug === programSlug);
+      const program = trial ? { slug: trial.slug, title: trial.title } : CUGC_PROGRAMS.find((p) => p.slug === programSlug);
       if (!program || program.slug === "competitive") return res.status(400).json({ message: "That program isn't available for free sessions." });
       if (!childName || !parentName || !/.+@.+\..+/.test(email)) {
         return res.status(400).json({ message: "Please add your gymnast's name, your name and a valid email." });
@@ -26613,6 +26617,14 @@ export async function registerRoutes(
       ));
       const live = existing.find((r) => r.status !== "cancelled");
       if (live) return res.json({ ok: true, id: live.id, alreadyBooked: true });
+
+      if (trial) {
+        const [{ n }] = (await db.execute(sql`select count(*)::int as n from cugc_free_sessions
+          where organization_id = ${orgId} and program_slug = ${trial.slug} and status <> 'cancelled'`)).rows as any[];
+        if (Number(n) >= trial.capacity) {
+          return res.status(409).json({ message: "Sorry, this trial day is full. Email info@cugc.co.nz and we'll add you to the waitlist." });
+        }
+      }
 
       const freeSessionAttribution = await buildConversionAttribution(req, {
         email, firstName: parentName, phone: phone || null,
@@ -26684,6 +26696,25 @@ export async function registerRoutes(
     } catch (e: any) {
       console.error("[CUGC free session] error:", e);
       res.status(400).json({ message: e.message });
+    }
+  });
+
+  // Public: places left on a one-off trial day (cugc.co.nz/trial-day).
+  app.options("/api/public/cugc/trial-day/:slug", (req, res) => { setCugcCors(req, res); res.sendStatus(204); });
+  app.get("/api/public/cugc/trial-day/:slug", async (req, res) => {
+    setCugcCors(req, res);
+    try {
+      const trial = cugcTrialDay(String(req.params.slug));
+      if (!trial) return res.status(404).json({ message: "Not found" });
+      const orgId = await cugcOrgId();
+      const [{ n }] = (await db.execute(sql`select count(*)::int as n from cugc_free_sessions
+        where organization_id = ${orgId} and program_slug = ${trial.slug} and status <> 'cancelled'`)).rows as any[];
+      const booked = Number(n);
+      const open = trial.date >= nzTodayIso();
+      res.json({ ...trial, booked, remaining: Math.max(0, trial.capacity - booked), open });
+    } catch (e: any) {
+      console.error("[CUGC trial day] error:", e);
+      res.status(500).json({ message: "Could not load the trial day" });
     }
   });
 
