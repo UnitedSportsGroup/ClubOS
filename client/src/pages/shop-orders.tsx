@@ -325,7 +325,6 @@ export default function ShopOrdersHub() {
   }, [view, brand, source, camps]);
 
   const { data, isLoading, error } = useQuery<HubData>({
-    enabled: !camps,
     queryKey: ["shop-orders-hub", view, brand, source, debounced],
     queryFn: async () => {
       const p = new URLSearchParams({ source });
@@ -387,7 +386,7 @@ export default function ShopOrdersHub() {
       <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
         <div>
           <h1 className="text-2xl font-semibold text-white">{camps ? "Shop Orders · SIU Camps" : "Shop Orders"}</h1>
-          <p className="text-sm text-white/50 mt-1">Every paid order from the Christchurch United, South Island United, Mini Football and CIC shops. Pack it, post it or hand it over from here.</p>
+          <p className="text-sm text-white/50 mt-1">{camps ? "Every child booked on a holiday camp that gives out a shirt, with their size. Updates itself from paid bookings; export what you filter." : <>Every paid order from the Christchurch United, South Island United, Mini Football and CIC shops. Pack it, post it or hand it over from here.</>}</p>
         </div>
         <label className="flex items-center gap-3 rounded-xl border border-white/10 px-3 py-2 cursor-pointer" data-testid="toggle-order-emails">
           <Mail className="w-4 h-4 text-white/60" />
