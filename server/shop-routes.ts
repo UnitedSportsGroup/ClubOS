@@ -2773,6 +2773,49 @@ export function registerShopOrdersHubRoutes(app: Express) {
   };
   const brandOrgIds = Object.values(SHOP_BRANDS).map((b) => b.orgId);
 
+  // Analytics: how many shop orders, what they were worth, per store and per month — the numbers
+  // for Dima's monthly staff report. Read live from the same paid orders the list shows.
+  //   🔴 An order is dated by the NZ day it was PAID (paid_at is a naive UTC timestamp: AT TIME ZONE 'UTC' first).
+  //   🔴 Cancelled and refunded orders are counted beside the totals, never inside them.
+  //   🔴 Value is shown incl. GST (what the customer paid, delivery included) AND excl. GST.
+  app.get("/api/admin/shop-orders/analytics", ...gate, async (req, res) => {
+    try {
+      const iso = /^\d{4}-\d{2}-\d{2}$/;
+      const from = iso.test(String(req.query.from || "")) ? String(req.query.from) : "2000-01-01";
+      const to = iso.test(String(req.query.to || "")) ? String(req.query.to) : "2999-12-31";
+      const source = String(req.query.source || "all");
+      const srcSql = source === "online" || source === "pos" ? sql`AND o.source = ${source}` : sql``;
+      const day = sql`((coalesce(o.paid_at, o.created_at) AT TIME ZONE 'UTC') AT TIME ZONE 'Pacific/Auckland')::date`;
+      const r: any = await db.execute(sql`
+        SELECT o.organization_id AS org, to_char(${day}, 'YYYY-MM') AS month, o.status,
+               count(*)::int AS n, coalesce(sum(o.total_cents),0)::bigint AS total, coalesce(sum(o.gst_cents),0)::bigint AS gst,
+               coalesce(sum(o.shipping_cents),0)::bigint AS shipping,
+               coalesce(sum((SELECT coalesce(sum(i.qty),0) FROM shop_order_items i WHERE i.order_id = o.id)),0)::int AS units
+          FROM shop_orders o
+         WHERE o.organization_id IN (${sql.join(brandOrgIds.map((i) => sql`${i}`), sql`, `)})
+           AND o.status IN (${sql.join(HUB_VISIBLE_STATUSES.map((s) => sql`${s}`), sql`, `)})
+           AND ${day} BETWEEN ${from}::date AND ${to}::date ${srcSql}
+         GROUP BY 1, 2, 3`);
+      const rowsOut = (Array.isArray(r) ? r : r.rows ?? []).map((x: any) => ({
+        brand: hubBrandOf(Number(x.org)).key, month: String(x.month), status: String(x.status), orders: Number(x.n),
+        totalCents: Number(x.total), gstCents: Number(x.gst), shippingCents: Number(x.shipping), units: Number(x.units),
+      }));
+      res.json({
+        from, to, source,
+        brands: Object.values(SHOP_BRANDS).map((b) => ({ key: b.brandKey, name: b.storeName })),
+        rows: rowsOut,
+      });
+    } catch (e: any) { handleShopError(res, e, "analytics"); }
+  });
+
+  // SIU Camps: every child getting a camp shirt, one row each, read live from paid bookings.
+  app.get("/api/admin/shop-orders/camp-shirts", ...gate, async (_req, res) => {
+    try {
+      const { campShirtRows } = await import("./camp-shirt-orders");
+      res.json(await campShirtRows());
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
   app.get("/api/admin/shop-orders", ...gate, async (req, res) => {
     try {
       const brandKey = String(req.query.brand || "").trim();

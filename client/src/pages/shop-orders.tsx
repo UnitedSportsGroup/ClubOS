@@ -8,7 +8,9 @@
 // money lives.
 
 import { useEffect, useMemo, useState } from "react";
+import { CampShirtsList } from "@/components/camp-shirts/camp-shirts-list";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import { apiRequest, queryClient, workspaceFetch } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
@@ -302,7 +304,11 @@ function OrderCard({ o, eshipOn }: { o: Order; eshipOn: boolean }) {
 
 export default function ShopOrdersHub() {
   const { toast } = useToast();
-  const [{ view, brand, source }, setParams] = useState(readParams);
+  const [{ view, brand: brandParam, source }, setParams] = useState(readParams);
+  const [loc, navigate] = useLocation();
+  // SIU Camps owns its own URL (/admin/shop-orders/camps) so the sidebar item lands on it.
+  const camps = loc.endsWith("/camps");
+  const brand = camps ? "camps" : brandParam;
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 250); return () => clearTimeout(t); }, [q]);
@@ -314,15 +320,17 @@ export default function ShopOrdersHub() {
     if (brand) p.set("brand", brand);
     if (source !== "online") p.set("source", source);
     const qs = p.toString();
+    if (camps) return;
     window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
-  }, [view, brand, source]);
+  }, [view, brand, source, camps]);
 
   const { data, isLoading, error } = useQuery<HubData>({
+    enabled: !camps,
     queryKey: ["shop-orders-hub", view, brand, source, debounced],
     queryFn: async () => {
       const p = new URLSearchParams({ source });
       if (view) p.set("status", view);
-      if (brand) p.set("brand", brand);
+      if (brand && brand !== "camps") p.set("brand", brand);
       if (debounced) p.set("q", debounced);
       const res = await workspaceFetch(`/api/admin/shop-orders?${p}`);
       if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.message || `HTTP ${res.status}`);
@@ -366,7 +374,11 @@ export default function ShopOrdersHub() {
     return m;
   }, [data]);
 
-  const set = (patch: Partial<{ view: string; brand: string; source: string }>) => setParams((p) => ({ ...p, ...patch }));
+  const set = (patch: Partial<{ view: string; brand: string; source: string }>) => {
+    if (patch.brand === "camps") { navigate("/admin/shop-orders/camps"); return; }
+    if (camps) navigate(`/admin/shop-orders${patch.brand ? `?brand=${patch.brand}` : ""}`);
+    setParams((p) => ({ ...p, ...patch }));
+  };
   const chip = (active: boolean) =>
     `h-9 px-3 rounded-full text-sm border whitespace-nowrap inline-flex items-center gap-1.5 ${active ? "bg-blue-600 text-white border-blue-600" : "border-white/15 text-white/70 hover:bg-white/5"}`;
 
@@ -374,7 +386,7 @@ export default function ShopOrdersHub() {
     <div className="p-4 sm:p-6 max-w-5xl mx-auto pb-28">
       <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
         <div>
-          <h1 className="text-2xl font-semibold text-white">Shop Orders</h1>
+          <h1 className="text-2xl font-semibold text-white">{camps ? "Shop Orders · SIU Camps" : "Shop Orders"}</h1>
           <p className="text-sm text-white/50 mt-1">Every paid order from the Christchurch United, South Island United, Mini Football and CIC shops. Pack it, post it or hand it over from here.</p>
         </div>
         <label className="flex items-center gap-3 rounded-xl border border-white/10 px-3 py-2 cursor-pointer" data-testid="toggle-order-emails">
@@ -387,14 +399,14 @@ export default function ShopOrdersHub() {
         </label>
       </div>
 
-      <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+      {brand !== "camps" && <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
         {VIEWS.map((v) => (
           <button key={v.key || "all"} className={chip(view === v.key)} onClick={() => set({ view: v.key })} data-testid={`view-${v.key || "all"}`}>
             {v.label}
             {data && <span className={`text-xs ${view === v.key ? "text-white/80" : "text-white/40"}`}>{countFor(v.statuses)}</span>}
           </button>
         ))}
-      </div>
+      </div>}
 
       <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 mt-2">
         <button className={chip(!brand)} onClick={() => set({ brand: "" })}>All shops</button>
@@ -404,7 +416,10 @@ export default function ShopOrdersHub() {
             {toPackBy[b.key] ? <span className="text-[11px] px-1.5 rounded-full bg-amber-400 text-black font-semibold">{toPackBy[b.key]}</span> : null}
           </button>
         ))}
+        <button className={chip(brand === "camps")} onClick={() => set({ brand: "camps" })} data-testid="brand-camps">SIU Camps</button>
       </div>
+
+      {brand === "camps" ? <CampShirtsList /> : <>
 
       <div className="flex flex-col sm:flex-row gap-2 mt-3">
         <div className="relative flex-1">
@@ -429,6 +444,7 @@ export default function ShopOrdersHub() {
         )}
         {data?.orders.map((o) => <OrderCard key={o.id} o={o} eshipOn={eshipBrands.has(o.brand.key)} />)}
       </div>
+      </>}
     </div>
   );
 }

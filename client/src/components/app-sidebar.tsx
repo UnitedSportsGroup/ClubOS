@@ -107,6 +107,7 @@ import {
   TrendingUp,
   KanbanSquare,
   Package,
+  Shirt,
   ArrowLeftRight,
   AtSign,
   MousePointerClick,
@@ -636,7 +637,14 @@ const printsNav = [
   { tab: "analytics", title: "Analytics", url: "/admin/print-analytics", icon: BarChart3 },
   { tab: "landing", title: "Landing Pages", url: "/admin/print-landing", icon: FileText },
   { tab: "email", title: "Mailer", url: "/admin/print-email", icon: Send },
-  { tab: "shop-orders", title: "Shop Orders", url: "/admin/shop-orders", icon: ShoppingBag },
+  {
+    tab: "shop-orders", title: "Shop Orders", url: "/admin/shop-orders", icon: ShoppingBag,
+    children: [
+      { tab: "shop-orders", title: "Orders", url: "/admin/shop-orders", icon: Package },
+      { tab: "shop-orders", title: "SIU Camps", url: "/admin/shop-orders/camps", icon: Shirt },
+      { tab: "shop-orders", title: "Analytics", url: "/admin/shop-orders/analytics", icon: BarChart3 },
+    ],
+  },
   {
     tab: "warehouse", title: "Warehouse", url: "/admin/warehouse", icon: Warehouse,
     // Shopify's Products ▸ Transfers, copied (2026-11-04) — built stage by stage.

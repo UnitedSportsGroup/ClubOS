@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { SyncStamp } from "@/components/camp-shirts/sync-stamp";
+import { ShirtProgress, type CampShirtView } from "@/components/camp-shirts/shirt-progress";
 import type { PrintOrder, PrintOrderItem, PrintOrderFile, PrintOrderEvent } from "@shared/schema";
 
 const NEXT_STATUS: Record<string, string> = {
@@ -66,6 +68,7 @@ interface OrderBundle {
   files: PrintOrderFile[];
   events: PrintOrderEvent[];
   xeroInvoice?: { id: string; number: string; status: string } | null;
+  campShirts?: CampShirtView | null;
 }
 
 export default function PrintsOrderDetail() {
@@ -80,6 +83,8 @@ export default function PrintsOrderDetail() {
     queryKey: ["/api/admin/print-orders/detail", orderId],
     queryFn: () => fetch(`/api/admin/print-orders/${orderId}/detail`, { credentials: "include" }).then(r => r.json()),
     enabled: !!orderId,
+    // A camp shirt job keeps its "up to date as of" honest while it sits open on a screen.
+    refetchInterval: (q: any) => (q.state.data?.campShirts ? 60_000 : false),
   });
 
   const order = data?.order;
@@ -123,6 +128,15 @@ export default function PrintsOrderDetail() {
       toast({ title: "Refunded", description: `Stripe refund issued for ${money(r.amountCents)}` });
     },
     onError: (e: Error) => toast({ title: "Refund failed", description: e.message, variant: "destructive" }),
+  });
+
+  const checkShirts = useMutation({
+    mutationFn: async () => (await apiRequest("POST", `/api/admin/print-orders/${orderId}/camp-shirts/sync`)).json(),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/print-orders/detail", orderId] });
+      toast({ title: "Checked against the camp bookings" });
+    },
+    onError: (e: Error) => toast({ title: "Couldn't check", description: e.message, variant: "destructive" }),
   });
 
   const saveNotes = async () => {
@@ -169,6 +183,11 @@ export default function PrintsOrderDetail() {
           <div className="text-xs text-white/40">Subtotal {money(order.subtotalCents)} · GST {money(order.gstCents)}</div>
         </div>
       </div>
+
+      {data?.campShirts && (
+        <SyncStamp syncedAt={data.campShirts.syncedAt} changedAt={data.campShirts.changedAt} campOver={data.campShirts.campOver}
+          everyMinutes={data.campShirts.everyMinutes} onCheck={() => checkShirts.mutate()} checking={checkShirts.isPending} />
+      )}
 
       {/* Status + actions */}
       <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-5 flex items-center justify-between flex-wrap gap-3">
@@ -235,7 +254,7 @@ export default function PrintsOrderDetail() {
 
       <div className="grid grid-cols-1 lg:grid-cols-[1fr,360px] gap-5">
         <div className="space-y-5">
-          {/* Line items */}
+          {data?.campShirts && orderId ? <ShirtProgress orderId={orderId} view={data.campShirts} /> : (
           <section className="rounded-2xl border border-white/5 bg-white/[0.02] p-5">
             <h2 className="text-sm font-semibold text-white/70 mb-3 flex items-center gap-2">
               <Package className="w-4 h-4" /> Line items
@@ -276,6 +295,7 @@ export default function PrintsOrderDetail() {
               ))}
             </div>
           </section>
+          )}
 
           {/* Files */}
           <section className="rounded-2xl border border-white/5 bg-white/[0.02] p-5">

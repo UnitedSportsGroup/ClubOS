@@ -17,7 +17,7 @@ import { db } from "./db";
 import { nextPrintOrderNumber } from "./print-order-number";
 import { campPageContentOf, campShirtSize } from "@shared/camp-shirt-size";
 import {
-  SHIRT_STATUS_SQL, type Camper, type Tally, tallyOf, sizeLines, totalShirts, diffTally, changeIsEmpty,
+  sizeName, SHIRT_STATUS_SQL, type Camper, type Tally, tallyOf, sizeLines, totalShirts, diffTally, changeIsEmpty,
   changeText, EDITABLE_ORDER_STATUSES, shirtOrderGroup, shirtsNeededBy, orderDescription,
 } from "@shared/camp-shirt-orders";
 import crypto from "crypto";
@@ -35,7 +35,7 @@ function dayLabel(iso: string): string {
 
 interface Group { title?: string; key: string; programIds: number[]; names: string[]; orgName: string; first: string | null; last: string | null }
 
-async function shirtGroups(exec: any): Promise<Group[]> {
+async function shirtGroups(exec: any, opts: { includeFinished?: boolean } = {}): Promise<Group[]> {
   const camps = rows(await exec.execute(sql`
     SELECT p.id, p.name, p.page_content_json AS pc, o.name AS org_name,
            (SELECT min(d.date)::text FROM camp_dates d WHERE d.camp_id = p.id) AS first_day,
@@ -47,7 +47,7 @@ async function shirtGroups(exec: any): Promise<Group[]> {
   for (const c of camps) {
     const pc = campPageContentOf(c.pc);
     if (!campShirtSize(pc).ask) continue;
-    if (c.last_day && c.last_day < today) continue; // camp over: the list is final, leave the job alone
+    if (!opts.includeFinished && c.last_day && c.last_day < today) continue; // camp over: the list is final, leave the job alone
     const key = shirtOrderGroup(pc, c.id);
     const g: Group = by.get(key) ?? { key, programIds: [], names: [], orgName: c.org_name || "Holiday camp", first: null, last: null };
     g.programIds.push(Number(c.id));
@@ -110,6 +110,7 @@ export async function syncCampShirtOrdersIn(tx: any, opts: { dryRun?: boolean } 
       const title = `${g.title || g.names.join(" + ")} — camp shirts (${n})`;
       const description = orderDescription(g.names, dates, tally);
 
+      if (link && !opts.dryRun) await tx.execute(sql`UPDATE camp_shirt_orders SET synced_at = now() WHERE group_key = ${g.key}`);
       if (link && link.print_order_id == null) { out.push({ group: g.key, action: "skipped", shirts: n, note: "job deleted on the board; not recreated" }); continue; }
       if (!link) {
         if (n === 0) { out.push({ group: g.key, action: "unchanged", shirts: 0, note: "no paid campers yet" }); continue; }
@@ -126,7 +127,7 @@ export async function syncCampShirtOrdersIn(tx: any, opts: { dryRun?: boolean } 
         await writeLines(tx, order.id, tally);
         await tx.execute(sql`INSERT INTO print_order_events (order_id, event_type, notes, metadata_json)
           VALUES (${order.id}, 'created', ${`Made from ${n} paid camp booking${n === 1 ? "" : "s"}.`}, ${JSON.stringify({ campShirts: g.key, programIds: g.programIds })}::jsonb)`);
-        await tx.execute(sql`INSERT INTO camp_shirt_orders (group_key, print_order_id, tally_json) VALUES (${g.key}, ${order.id}, ${JSON.stringify(tally)}::jsonb)`);
+        await tx.execute(sql`INSERT INTO camp_shirt_orders (group_key, print_order_id, tally_json, synced_at) VALUES (${g.key}, ${order.id}, ${JSON.stringify(tally)}::jsonb, now())`);
         out.push({ group: g.key, action: "created", orderId: order.id, shirts: n });
         continue;
       }
@@ -153,6 +154,123 @@ export async function syncCampShirtOrdersIn(tx: any, opts: { dryRun?: boolean } 
     }
     return out;
   }
+}
+
+// ── Dima's side: what the job page shows, and his done counts ──────────────────────────────────
+
+export interface CampShirtSize { size: string; label: string; needed: number; names: string[]; done: number; note: string; by: string | null; at: string | null }
+export interface CampShirtView {
+  groupKey: string; syncedAt: string | null; changedAt: string | null; campOver: boolean; lastDay: string | null;
+  sizes: CampShirtSize[]; totalNeeded: number; totalDone: number; everyMinutes: number;
+}
+
+/** The camp-shirt panel for a print order, or null when the order is not a camp shirt run. */
+export async function campShirtsForOrder(orderId: number): Promise<CampShirtView | null> {
+  const link = rows(await db.execute(sql`
+    SELECT group_key, tally_json, progress_json, synced_at, updated_at FROM camp_shirt_orders WHERE print_order_id = ${orderId}`))[0];
+  if (!link) return null;
+  const parse = (v: any) => (typeof v === "string" ? JSON.parse(v) : v) || {};
+  const tally: Tally = parse(link.tally_json);
+  const progress: Record<string, any> = parse(link.progress_json);
+  // The lines as they stand on the job (Dima's, once printing started) decide the sizes shown;
+  // the names come from the list last read from the bookings.
+  const items = rows(await db.execute(sql`SELECT quantity, config_json FROM print_order_items WHERE order_id = ${orderId} ORDER BY id`));
+  const lines = sizeLines(tally);
+  const sizes: CampShirtSize[] = [];
+  const seen = new Set<string>();
+  for (const it of items) {
+    const cfg = parse(it.config_json);
+    if (!cfg.campShirt) continue;
+    const size = String(cfg.size || "");
+    seen.add(size);
+    const p = progress[size] || {};
+    sizes.push({ size, label: sizeName(size), needed: Number(it.quantity) || 0, names: lines.find((l) => l.size === size)?.names ?? [],
+      done: Math.max(0, Number(p.done) || 0), note: String(p.note || ""), by: p.by || null, at: p.at || null });
+  }
+  // A size Dima marked done on that is no longer needed stays visible, so no count disappears.
+  for (const [size, p] of Object.entries(progress)) {
+    if (seen.has(size) || !(Number(p?.done) > 0 || p?.note)) continue;
+    sizes.push({ size, label: sizeName(size), needed: 0, names: [], done: Number(p.done) || 0, note: String(p.note || ""), by: p.by || null, at: p.at || null });
+  }
+  // Camp over? The sweep stops checking a camp once its last day has passed.
+  const camp = rows(await db.execute(sql`
+    SELECT max(d.date)::text AS last_day FROM programs p JOIN camp_dates d ON d.camp_id = p.id
+     WHERE p.page_content_json::text LIKE ${"%" + link.group_key + "%"} OR ${"program-"} || p.id::text = ${link.group_key}`))[0];
+  const lastDay = camp?.last_day || null;
+  return {
+    groupKey: link.group_key,
+    syncedAt: link.synced_at ? new Date(link.synced_at).toISOString() : null,
+    changedAt: link.updated_at ? new Date(link.updated_at).toISOString() : null,
+    campOver: !!lastDay && lastDay < nzToday(), lastDay,
+    sizes, totalNeeded: sizes.reduce((n, s) => n + s.needed, 0), totalDone: sizes.reduce((n, s) => n + Math.min(s.done, s.needed), 0),
+    everyMinutes: 5,
+  };
+}
+
+/** Dima marks how many of one size are done, and/or a note for it. Returns the fresh panel. */
+export async function setCampShirtProgress(orderId: number, size: string, patch: { done?: unknown; note?: unknown }, who: string): Promise<CampShirtView> {
+  if (typeof size !== "string" || size.length > 40) throw Object.assign(new Error("Unknown size"), { status: 400 });
+  const view = await campShirtsForOrder(orderId);
+  if (!view) throw Object.assign(new Error("Not a camp shirt job"), { status: 404 });
+  const row = view.sizes.find((s) => s.size === size);
+  if (!row) throw Object.assign(new Error("That size is not on this job"), { status: 400 });
+  let done = row.done, note = row.note;
+  if (patch.done !== undefined) {
+    const n = Number(patch.done);
+    if (!Number.isInteger(n) || n < 0 || n > 999) throw Object.assign(new Error("Done must be a whole number"), { status: 400 });
+    done = n;
+  }
+  if (patch.note !== undefined) {
+    if (typeof patch.note !== "string") throw Object.assign(new Error("Note must be text"), { status: 400 });
+    note = patch.note.trim().slice(0, 300);
+  }
+  const entry = { done, note, by: who, at: new Date().toISOString() };
+  await db.execute(sql`
+    UPDATE camp_shirt_orders SET progress_json = jsonb_set(progress_json, ARRAY[${size}]::text[], ${JSON.stringify(entry)}::jsonb, true)
+     WHERE print_order_id = ${orderId}`);
+  return (await campShirtsForOrder(orderId))!;
+}
+
+// ── The SIU Camps list on Shop Orders: one row per child, every shirt run, exportable ──────────
+
+export interface CampShirtRow {
+  group: string; run: string; childId: number; child: string; size: string; sizeLabel: string; dob: string | null;
+  camps: string; parent: string; phone: string; email: string; bookedAt: string | null; campOver: boolean; firstDay: string | null;
+}
+
+export async function campShirtRows(): Promise<{ runs: { key: string; title: string; firstDay: string | null; lastDay: string | null; campOver: boolean; shirts: number; orderId: number | null; orderNumber: string | null; syncedAt: string | null }[]; rows: CampShirtRow[] }> {
+  const groups = await shirtGroups(db, { includeFinished: true });
+  const today = nzToday();
+  const runs: any[] = []; const out: CampShirtRow[] = [];
+  for (const g of groups) {
+    const title = g.title || g.names.join(" + ");
+    const campOver = !!g.last && g.last < today;
+    const r = rows(await db.execute(sql`
+      SELECT c.id, trim(coalesce(c.first_name,'') || ' ' || coalesce(c.last_name,'')) AS child, coalesce(c.shirt_size,'') AS size,
+             c.date_of_birth::text AS dob,
+             trim(coalesce(pc.first_name,'') || ' ' || coalesce(pc.last_name,'')) AS parent, coalesce(pc.phone,'') AS phone, coalesce(pc.email,'') AS email,
+             string_agg(DISTINCT p.name, ' + ') AS camps, min(coalesce(r.paid_at, r.registered_at)) AS booked_at
+        FROM registrations r
+        JOIN programs p ON p.id = r.program_id
+        JOIN registration_items ri ON ri.registration_id = r.id
+        JOIN children c ON c.id = ri.child_id
+        LEFT JOIN contacts pc ON pc.id = c.parent_id
+       WHERE r.program_id IN (${sql.join(g.programIds.map((i) => sql`${i}`), sql`, `)})
+         AND r.status::text IN ${sql.raw(SHIRT_STATUS_SQL)}
+       GROUP BY c.id, c.first_name, c.last_name, c.shirt_size, c.date_of_birth, pc.first_name, pc.last_name, pc.phone, pc.email
+       ORDER BY c.first_name, c.last_name`));
+    const link = rows(await db.execute(sql`
+      SELECT l.print_order_id, l.synced_at, o.order_number FROM camp_shirt_orders l LEFT JOIN print_orders o ON o.id = l.print_order_id WHERE l.group_key = ${g.key}`))[0];
+    runs.push({ key: g.key, title, firstDay: g.first, lastDay: g.last, campOver, shirts: r.length,
+      orderId: link?.print_order_id ?? null, orderNumber: link?.order_number ?? null, syncedAt: link?.synced_at ? new Date(link.synced_at).toISOString() : null });
+    for (const x of r) out.push({
+      group: g.key, run: title, childId: Number(x.id), child: String(x.child || "Name not given"), size: String(x.size || ""), sizeLabel: sizeName(String(x.size || "")),
+      dob: x.dob || null, camps: String(x.camps || ""), parent: String(x.parent || ""), phone: String(x.phone || ""), email: String(x.email || ""),
+      bookedAt: x.booked_at ? new Date(x.booked_at).toISOString() : null, campOver, firstDay: g.first,
+    });
+  }
+  runs.sort((a, b) => Number(a.campOver) - Number(b.campOver) || String(b.firstDay || "").localeCompare(String(a.firstDay || "")));
+  return { runs, rows: out };
 }
 
 export function startCampShirtOrdersCron() {

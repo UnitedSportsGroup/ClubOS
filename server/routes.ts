@@ -23323,7 +23323,32 @@ export async function registerRoutes(
         number: xeroRows[0].xeroInvoiceNumber,
         status: xeroRows[0].status,
       } : null;
-      res.json({ order, items, files, events, xeroInvoice });
+      const { campShirtsForOrder } = await import("./camp-shirt-orders");
+      const campShirts = await campShirtsForOrder(orderId);
+      res.json({ order, items, files, events, xeroInvoice, campShirts });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // Camp shirts: Dima marks how many of a size are done (and a note), or asks for a fresh check now.
+  // Same gate as the job page itself (any signed-in staff, United Prints jobs only via the order id).
+  app.patch("/api/admin/print-orders/:id/camp-shirts", requireAuth, async (req, res) => {
+    try {
+      const orderId = parseInt(req.params.id);
+      const { setCampShirtProgress } = await import("./camp-shirt-orders");
+      const ur: any = await db.execute(sql`SELECT first_name, last_name FROM users WHERE id = ${req.session.userId!}`);
+      const u = (Array.isArray(ur) ? ur : ur?.rows ?? [])[0];
+      const who = u ? `${u.first_name} ${u.last_name}`.trim() : "Staff";
+      res.json(await setCampShirtProgress(orderId, String(req.body?.size ?? ""), { done: req.body?.done, note: req.body?.note }, who));
+    } catch (e: any) { res.status(e.status || 500).json({ message: e.message }); }
+  });
+  app.post("/api/admin/print-orders/:id/camp-shirts/sync", requireAuth, async (req, res) => {
+    try {
+      const orderId = parseInt(req.params.id);
+      const { syncCampShirtOrders, campShirtsForOrder } = await import("./camp-shirt-orders");
+      await syncCampShirtOrders();
+      const view = await campShirtsForOrder(orderId);
+      if (!view) return res.status(404).json({ message: "Not a camp shirt job" });
+      res.json(view);
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 

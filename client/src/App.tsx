@@ -188,6 +188,7 @@ const CugcLiveChat = lazy(() => import("@/pages/cugc-livechat"));
 const PrintLiveChat = lazy(() => import("@/pages/print-livechat"));
 const PrintsRequests = lazy(() => import("@/pages/prints-requests"));
 const ShopOrdersHub = lazy(() => import("@/pages/shop-orders"));
+const ShopOrdersAnalytics = lazy(() => import("@/pages/shop-orders-analytics"));
 const PrintsFaqs = lazy(() => import("@/pages/prints-faqs"));
 const PrintsExpenses = lazy(() => import("@/pages/prints-expenses"));
 const CicLogoConsents = lazy(() => import("@/pages/cic-logo-consents"));
@@ -434,6 +435,8 @@ function AdminRouter() {
         <Route path="/admin/print-email" component={PrintsEmail} />
         <Route path="/admin/integrations" component={PrintsIntegrations} />
         <Route path="/admin/shop-orders" component={ShopOrdersHub} />
+        <Route path="/admin/shop-orders/camps" component={ShopOrdersHub} />
+        <Route path="/admin/shop-orders/analytics" component={ShopOrdersAnalytics} />
         <Route path="/admin/warehouse" component={WarehouseItems} />
         <Route path="/admin/warehouse/items" component={WarehouseItems} />
         <Route path="/admin/warehouse/products" component={WarehouseItems} />
