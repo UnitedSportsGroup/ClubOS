@@ -32,6 +32,8 @@ export interface LinkPreview {
   image: string | null;
   url: string;
   noindex?: boolean;
+  /** Set on pages people put on their home screen: the icon and name under it, and the Android install manifest. */
+  app?: { name: string; icon: string; manifest: string; theme: string };
 }
 
 interface Brand { orgId: number | null; name: string; description: string; logo: string }
@@ -170,7 +172,8 @@ async function resolve(host: string, path: string): Promise<Omit<LinkPreview, "u
     }
   }
 
-  if (seg[0] === "athlete") return { title: "SIU Performance · Daily check-in", description: "South Island United players' daily check-in.", siteName: "South Island United", image: abs(BRANDS[2].logo), noindex: true };
+  if (seg[0] === "athlete") return { title: "SIU Performance · Daily check-in", description: "South Island United players' daily check-in.", siteName: "South Island United", image: abs(BRANDS[2].logo), noindex: true,
+    app: { name: "SIU", icon: "/app/siu/icon-180.png", manifest: "/app/siu/manifest.webmanifest", theme: "#000000" } };
   if (seg[0] === "captain") return { title: `Captain login · ${brand.name}`, description: "Sign in to manage your team, squad and payments.", siteName: brand.name, image: abs(brand.logo) };
   return null;
 }
@@ -221,8 +224,20 @@ export function applyLinkPreview(html: string, p: LinkPreview): string {
     `<meta name="twitter:description" content="${esc(p.description)}" />`,
     p.image ? `<meta name="twitter:image" content="${esc(p.image)}" />` : "",
     p.noindex ? `<meta name="robots" content="noindex, nofollow" />` : "",
+    ...(p.app ? [
+      `<link rel="manifest" href="${esc(p.app.manifest)}" />`,
+      `<meta name="apple-mobile-web-app-capable" content="yes" />`,
+      `<meta name="mobile-web-app-capable" content="yes" />`,
+      `<meta name="apple-mobile-web-app-title" content="${esc(p.app.name)}" />`,
+      `<meta name="application-name" content="${esc(p.app.name)}" />`,
+      `<meta name="apple-mobile-web-app-status-bar-style" content="black" />`,
+      `<meta name="theme-color" content="${esc(p.app.theme)}" />`,
+    ] : []),
   ].filter(Boolean).join("\n    ");
-  return html
+  const shell = p.app
+    ? html.replace(/<link rel="apple-touch-icon"[^>]*>/, `<link rel="apple-touch-icon" href="${esc(p.app.icon)}" />`)
+    : html;
+  return shell
     .replace(/<title>[\s\S]*?<\/title>/, `<title>${esc(p.title)}</title>`)
     .replace(/<meta name="description" content="[^"]*"\s*\/?>/, `<meta name="description" content="${esc(p.description)}" />`)
     .replace("</head>", `    ${tags}\n  </head>`);
