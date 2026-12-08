@@ -42,6 +42,7 @@ import { resolveBehaviorRange, behaviorOverview, behaviorPageDetail, behaviorJou
 import { eq, ne, and, or, sql, asc, desc, inArray, isNull, isNotNull, gt, gte, lte, like, ilike } from "drizzle-orm";
 import { z } from "zod";
 import { requireAuth, requireSuperAdmin, requireTab, requireRefundPermission, verifyPassword, hashPassword } from "./auth";
+import { perfStaffPasswordMatches } from "./performance-access";
 import { sunriseSunsetLocal } from "./solar";
 import { createPaymentIntent, retrievePaymentIntent, constructWebhookEvent, createRefund, retrieveRefund, getOrCreateCustomer, createOffSessionPaymentIntent } from "./stripe";
 import { sendPurchaseEvent, sendLeadEvent, sendVenuePurchaseEvent } from "./meta-capi";
@@ -441,7 +442,11 @@ export async function registerRoutes(
       if (!email || !password) return res.status(400).json({ message: "Email and password required" });
       const user = await storage.getUserByEmail(email);
       if (!user || !user.active) return res.status(401).json({ message: "Invalid credentials" });
-      const valid = await verifyPassword(password, user.password);
+      // SIU Performance staff (physio, coach, performance) use ONE password for both doors:
+      // the app's login (join.southislandunited.com/athlete) also opens ClubOS for the same
+      // email, when this ClubOS account exists (Daniel, 9 Dec 2026). Only a STAFF app login
+      // counts, never a player's; what ClubOS then shows is still decided by memberships.
+      const valid = (await verifyPassword(password, user.password)) || (await perfStaffPasswordMatches(email, password));
       if (!valid) return res.status(401).json({ message: "Invalid credentials" });
       req.session.userId = user.id;
       clearViewAs(req.session); // a fresh login is a fresh identity

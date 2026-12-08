@@ -267,3 +267,16 @@ export function registerPerformanceAccessRoutes(app: Express, d: AccessDeps) {
     catch (e) { refusal(res, e); }
   });
 }
+
+/** The SIU Performance app's STAFF password, checked for the same email at the ClubOS login. */
+export async function perfStaffPasswordMatches(email: string, password: string): Promise<boolean> {
+  const row = await one(`select password_hash from perf_athlete_accounts where lower(email) = lower($1)
+    and staff_role is not null and disabled_at is null and password_hash is not null limit 1`, [String(email).trim()]);
+  const stored: string | undefined = row?.password_hash;
+  if (!stored) return false;
+  const [scheme, salt, hex] = stored.split("$");
+  if (scheme !== "s1" || !salt || !hex) return false;
+  const expected = Buffer.from(hex, "hex");
+  const got = crypto.scryptSync(password, salt, expected.length, { N: 16384, r: 8, p: 1 });
+  return got.length === expected.length && crypto.timingSafeEqual(got, expected);
+}
