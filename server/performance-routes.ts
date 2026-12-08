@@ -44,7 +44,7 @@ import { registerPerformanceFormRoutes, todaysCheckIns } from "./performance-for
 import { answerText, formReport, isShown, liveQuestions, regionLabel, type FormDef } from "@shared/perf-forms";
 import { PLAYER_MEASURES, NO_MEASURES, ktwDifference, massChangePct, type Measures, type Reading, type SquadBody, type SquadTest } from "@shared/perf-squad";
 import { registerPerformanceAppRoutes } from "./performance-app";
-import { registerPerformanceAccessRoutes } from "./performance-access";
+import { pendingRequestMatches, registerPerformanceAccessRoutes } from "./performance-access";
 import { registerPerformanceFilmRoutes } from "./performance-film";
 
 const BASE = "/api/admin/performance";
@@ -918,6 +918,11 @@ export function registerPerformanceRoutes(app: Express) {
       const good = verifyPassword(password, a?.password_hash ?? null);
       const listed = a ? (a.staff_role ? true : await onRoster(a.organization_id, a.contact_id)) : false;
       if (!a || a.disabled_at || !good || !listed) {
+        // The right password on a request still waiting for staff → say so (only with the right password, so it tells a stranger nothing).
+        if ((!a || !a.password_hash) && await pendingRequestMatches(email, password)) {
+          await audit(req, { email, accountId: a?.id, action: "sign_in", ok: false, reason: "awaiting_approval" });
+          return res.status(403).json({ message: "Your request is waiting for the SIU staff to approve it. Try again once they have.", pending: true });
+        }
         await audit(req, { email, accountId: a?.id, action: "sign_in", ok: false, reason: !a ? "no_account" : a.disabled_at ? "disabled" : !good ? "bad_password" : "off_roster" });
         return res.status(401).json({ message: SIGNIN_FAILED });
       }

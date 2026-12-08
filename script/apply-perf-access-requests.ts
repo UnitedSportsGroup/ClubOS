@@ -9,6 +9,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: { re
   let fail = 0; const check = (ok: boolean, what: string) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if (!ok) fail++; };
   try {
     await c.query(fs.readFileSync("migrations/2026-12-08_perf_access_requests.sql", "utf8"));
+    await c.query(fs.readFileSync("migrations/2026-12-08b_perf_access_requests_password.sql", "utf8"));
     const { rows: [org] } = await c.query(`select id from organizations where slug = 'south-island-united'`);
     const refused = async (sql: string, params: unknown[], what: string) => {
       await c.query("savepoint s"); let ok = false;
@@ -24,7 +25,11 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: { re
     await refused(`update perf_access_requests set status = 'approved', decided_at = now() where id = $1`, [r.id], "approved with no login attached");
     await refused(`update perf_access_requests set status = 'declined' where id = $1`, [r.id], "decided with no decision time");
     await refused(`update perf_access_requests set status = 'maybe', decided_at = now() where id = $1`, [r.id], "an unknown status");
-    await c.query(`update perf_access_requests set status = 'declined', decided_at = now() where id = $1`, [r.id]);
+    await refused(`update perf_access_requests set kind = 'coach' where id = $1`, [r.id], "an unknown kind");
+    await refused(`update perf_access_requests set staff_role = 'physio' where id = $1`, [r.id], "a staff role on a player request");
+    await c.query(`update perf_access_requests set password_hash = 's1$x$00' where id = $1`, [r.id]);
+    await refused(`update perf_access_requests set status = 'declined', decided_at = now() where id = $1`, [r.id], "a decided request still holding a password hash");
+    await c.query(`update perf_access_requests set status = 'declined', decided_at = now(), password_hash = null where id = $1`, [r.id]);
     const { rows: [r2] } = await c.query(ins, [org.id, "Probe", "Player", "probe.request@siu.test"]);
     check(!!r2.id, "after a decision, the same email can ask again");
     const { rows: [rls] } = await c.query(`select relrowsecurity from pg_class where relname = 'perf_access_requests'`);

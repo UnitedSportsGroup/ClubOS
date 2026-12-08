@@ -101,20 +101,22 @@ function SignIn({ onDone }: { onDone: () => void }) {
     <Shell>
       <div className="flex flex-col items-center pt-8 text-center"><Crest size={84} /><h1 className="mt-4 text-2xl font-semibold">Player check-in</h1>
         <p className="mt-1 text-sm" style={{ color: C.mute }}>Takes 30 seconds. Only SIU performance staff see your answers.</p></div>
-      <form onSubmit={submit} className="mt-6 rounded-2xl p-4" style={{ background: C.card, border: `1px solid ${C.line}` }}>
+      <div className="mt-6 rounded-2xl p-4 text-center" style={{ background: C.card, border: `1px solid ${C.gold}` }}>
+        <p className="font-semibold">New here?</p>
+        <p className="mt-1 text-sm" style={{ color: C.mute }}>Players and staff: ask for a login once. The SIU staff approve it, then you sign in below.</p>
+        <div className="mt-3"><Btn onClick={() => setAsking(true)}>Request access</Btn></div>
+      </div>
+      <p className="mt-6 text-center text-sm font-semibold">Already approved? Sign in</p>
+      <form onSubmit={submit} className="mt-2 rounded-2xl p-4" style={{ background: C.card, border: `1px solid ${C.line}` }}>
         <label className="block text-sm" style={{ color: C.mute }}>Email
           <input type="email" autoComplete="username" inputMode="email" required value={email} onChange={(e) => setEmail(e.target.value)} className={`${inputCls} mt-1`} style={inputStyle} /></label>
         <label className="mt-3 block text-sm" style={{ color: C.mute }}>Password
           <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${inputCls} mt-1`} style={inputStyle} /></label>
-        <div className="mt-4"><Btn type="submit" disabled={busy}>{busy ? <Loader2 className="animate-spin" size={18} /> : null}Sign in</Btn></div>
+        <div className="mt-4"><Btn type="submit" kind="ghost" disabled={busy}>{busy ? <Loader2 className="animate-spin" size={18} /> : null}Sign in</Btn></div>
         {err && <Msg kind="err">{err}</Msg>}{info && <Msg kind="ok">{info}</Msg>}
       </form>
       <button type="button" onClick={link} disabled={busy} className="mt-4 min-h-[44px] w-full text-center text-sm underline" style={{ color: C.gold }}>
-        Forgot password or first time? Email me a link</button>
-      <div className="mt-4 rounded-2xl p-4 text-center" style={{ background: C.card, border: `1px solid ${C.line}` }}>
-        <p className="text-sm" style={{ color: C.mute }}>New to the squad and no email from us?</p>
-        <div className="mt-3"><Btn kind="ghost" onClick={() => setAsking(true)}>Request access</Btn></div>
-      </div>
+        Forgot your password? Email me a link</button>
       <a href="/athlete?demo=1" className="mt-2 flex min-h-[44px] w-full items-center justify-center text-center text-sm underline" style={{ color: C.mute }}>See a demo (no sign-in, nothing saved)</a>
     </Shell>
   );
@@ -122,16 +124,21 @@ function SignIn({ onDone }: { onDone: () => void }) {
 
 // ─── Request access (a player not yet on the list) ──────────────────────────
 function RequestAccess({ onBack }: { onBack: () => void }) {
-  const [f, setF] = useState({ firstName: "", lastName: "", email: "", phone: "", website: "" });
+  const [f, setF] = useState({ firstName: "", lastName: "", email: "", phone: "", password: "", password2: "", website: "" });
+  const [kind, setKind] = useState<"player" | "staff">("player");
+  const [staffRole, setStaffRole] = useState<"coach" | "physio" | "performance">("coach");
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null); const [done, setDone] = useState<string | null>(null);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => { setErr(null); setF((v) => ({ ...v, [k]: e.target.value })); };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(null);
     if (!f.firstName.trim() || !f.lastName.trim()) { setErr("Add your first and last name."); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) { setErr("Add your email address."); return; }
+    if (f.password.length < 10) { setErr("Choose a password of at least 10 characters."); return; }
+    if (f.password !== f.password2) { setErr("The two passwords do not match."); return; }
     setBusy(true);
     try {
-      const r = await call("/request-access", "POST", f);
+      const { password2: _p2, ...body } = f;
+      const r = await call("/request-access", "POST", { ...body, kind, staffRole: kind === "staff" ? staffRole : undefined });
       if (r.status === 200) setDone(r.data?.message ?? "Thanks. The SIU staff will check your request.");
       else setErr(r.data?.message ?? "Could not send. Try again.");
     } catch { setErr("No connection. Try again."); }
@@ -140,7 +147,7 @@ function RequestAccess({ onBack }: { onBack: () => void }) {
   return (
     <Shell>
       <div className="flex flex-col items-center pt-8 text-center"><Crest size={84} /><h1 className="mt-4 text-2xl font-semibold">Request access</h1>
-        <p className="mt-1 text-sm" style={{ color: C.mute }}>For South Island United players. The staff check every request before a login is made.</p></div>
+        <p className="mt-1 text-sm" style={{ color: C.mute }}>For South Island United players and staff. The staff check every request, then you sign in with the email and password you choose here.</p></div>
       {done ? (
         <div className="mt-6 rounded-2xl p-4" style={{ background: C.card, border: `1px solid ${C.line}` }} data-testid="request-done">
           <p className="flex items-start gap-2 text-sm"><Check size={18} className="mt-0.5 shrink-0" style={{ color: "#8FC99B" }} />{done}</p>
@@ -148,7 +155,28 @@ function RequestAccess({ onBack }: { onBack: () => void }) {
         </div>
       ) : (
         <form onSubmit={submit} className="mt-6 rounded-2xl p-4" style={{ background: C.card, border: `1px solid ${C.line}` }} data-testid="request-form">
-          <label className="block text-sm" style={{ color: C.mute }}>First name
+          <p className="text-sm" style={{ color: C.mute }}>I am</p>
+          <div className="mt-1 grid grid-cols-2 gap-2" role="radiogroup" aria-label="I am">
+            {(["player", "staff"] as const).map((k) => (
+              <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)}
+                className="min-h-[48px] rounded-xl text-base font-semibold"
+                style={kind === k ? { background: C.gold, color: "#0B0B0B" } : { border: `1px solid ${C.line}`, color: C.ink }}>
+                {k === "player" ? "A player" : "Staff"}
+              </button>
+            ))}
+          </div>
+          {kind === "staff" && (
+            <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Role">
+              {(["coach", "physio", "performance"] as const).map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={staffRole === k} onClick={() => setStaffRole(k)}
+                  className="min-h-[44px] rounded-xl text-sm font-semibold"
+                  style={staffRole === k ? { background: C.pine, color: C.ink, border: `1px solid ${C.gold}` } : { border: `1px solid ${C.line}`, color: C.ink }}>
+                  {k === "coach" ? "Coach" : k === "physio" ? "Physio" : "Performance"}
+                </button>
+              ))}
+            </div>
+          )}
+          <label className="mt-4 block text-sm" style={{ color: C.mute }}>First name
             <input autoComplete="given-name" required value={f.firstName} onChange={set("firstName")} className={`${inputCls} mt-1`} style={inputStyle} /></label>
           <label className="mt-3 block text-sm" style={{ color: C.mute }}>Last name
             <input autoComplete="family-name" required value={f.lastName} onChange={set("lastName")} className={`${inputCls} mt-1`} style={inputStyle} /></label>
@@ -156,6 +184,10 @@ function RequestAccess({ onBack }: { onBack: () => void }) {
             <input type="email" autoComplete="email" inputMode="email" required value={f.email} onChange={set("email")} className={`${inputCls} mt-1`} style={inputStyle} /></label>
           <label className="mt-3 block text-sm" style={{ color: C.mute }}>Mobile (optional)
             <input type="tel" autoComplete="tel" inputMode="tel" value={f.phone} onChange={set("phone")} className={`${inputCls} mt-1`} style={inputStyle} /></label>
+          <label className="mt-3 block text-sm" style={{ color: C.mute }}>Choose a password (at least 10 characters)
+            <input type="password" autoComplete="new-password" minLength={10} required value={f.password} onChange={set("password")} className={`${inputCls} mt-1`} style={inputStyle} /></label>
+          <label className="mt-3 block text-sm" style={{ color: C.mute }}>Type it again
+            <input type="password" autoComplete="new-password" minLength={10} required value={f.password2} onChange={set("password2")} className={`${inputCls} mt-1`} style={inputStyle} /></label>
           {/* A person never sees or fills this. */}
           <input type="text" name="website" tabIndex={-1} autoComplete="off" value={f.website} onChange={set("website")} aria-hidden="true"
             style={{ position: "absolute", left: "-9999px", width: 1, height: 1, opacity: 0 }} />
@@ -183,7 +215,7 @@ function AccessRequests() {
     setBusy(id); setErr(null); setMsg(null);
     try {
       const r = await call(`/staff/requests/${id}/${what}`, "POST", {});
-      if (r.status === 200) { setRows(r.data.requests); setMsg(what === "approve" ? (r.data.emailed ? "Approved. They've been emailed a link to set a password." : "Approved, but the email did not send. They can use \"First time? Email me a link\".") : "Declined."); }
+      if (r.status === 200) { setRows(r.data.requests); setMsg(what === "approve" ? (r.data.needsNothing ? "Approved. They can sign in now with the password they chose." : r.data.emailed ? "Approved. They've been emailed a link to set a password." : "Approved. They can use \"Forgot your password? Email me a link\" to set one.") : "Declined."); }
       else setErr(r.data?.message ?? "That could not be done.");
     } catch { setErr("No connection. Try again."); }
     setBusy(null);
@@ -217,7 +249,7 @@ function AccessRequests() {
           </ul>
         </div>
       )}
-      <p className="mt-3 text-xs" style={{ color: C.mute }}>Approving adds them to the squad and emails them a link to set a password. Only approve players you know.</p>
+      <p className="mt-3 text-xs" style={{ color: C.mute }}>Approving adds them to the squad and they can sign in straight away with the password they chose. Only approve players you know.</p>
     </Card>
   );
 }
