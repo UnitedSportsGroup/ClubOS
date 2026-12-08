@@ -152,7 +152,9 @@ async function approve(org: number, id: number, by: { userId?: number; accountId
         [r.first_name, r.last_name, r.email, r.phone, `Asked for SIU Performance access ${new Date().toISOString().slice(0, 10)}; approved in the app.`])).rows[0].id;
     }
     const onSquad = (await c.query(`select 1 from club_squad_members where squad_id = $1 and contact_id = $2 and left_at is null`, [squad.id, contactId])).rows[0];
-    if (!onSquad) await c.query(`insert into club_squad_members (squad_id, contact_id, role, joined_at, notes) values ($1,$2,'player',current_date,'Added by approving an app access request')`, [squad.id, contactId]);
+    // A player who LEFT this squad comes back on their old row (unique on squad+contact+role), never a second one.
+    if (!onSquad) await c.query(`insert into club_squad_members (squad_id, contact_id, role, joined_at, notes) values ($1,$2,'player',current_date,'Added by approving an app access request')
+      on conflict (squad_id, contact_id, role) do update set left_at = null, joined_at = current_date, notes = 'Back on the squad by approving an app access request'`, [squad.id, contactId]);
     const invitedBy = by.userId ?? (await c.query(`select invited_by from perf_athlete_accounts where id = $1`, [by.accountId])).rows[0]?.invited_by;
     const a = (await c.query(`
       insert into perf_athlete_accounts (organization_id, contact_id, email, invited_by, password_hash) values ($1,$2,$3,$4,$5)
