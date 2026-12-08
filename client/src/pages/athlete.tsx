@@ -78,6 +78,7 @@ const inputCls = "w-full rounded-xl px-3 text-base outline-none focus:ring-2 foc
 
 // ─── Sign in ────────────────────────────────────────────────────────────────
 function SignIn({ onDone }: { onDone: () => void }) {
+  const [asking, setAsking] = useState(false);
   const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null); const [info, setInfo] = useState<string | null>(null);
   const submit = async (e: React.FormEvent) => {
@@ -95,6 +96,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
     catch { setErr("No connection. Try again."); }
     setBusy(false);
   };
+  if (asking) return <RequestAccess onBack={() => setAsking(false)} />;
   return (
     <Shell>
       <div className="flex flex-col items-center pt-8 text-center"><Crest size={84} /><h1 className="mt-4 text-2xl font-semibold">Player check-in</h1>
@@ -109,8 +111,114 @@ function SignIn({ onDone }: { onDone: () => void }) {
       </form>
       <button type="button" onClick={link} disabled={busy} className="mt-4 min-h-[44px] w-full text-center text-sm underline" style={{ color: C.gold }}>
         Forgot password or first time? Email me a link</button>
+      <div className="mt-4 rounded-2xl p-4 text-center" style={{ background: C.card, border: `1px solid ${C.line}` }}>
+        <p className="text-sm" style={{ color: C.mute }}>New to the squad and no email from us?</p>
+        <div className="mt-3"><Btn kind="ghost" onClick={() => setAsking(true)}>Request access</Btn></div>
+      </div>
       <a href="/athlete?demo=1" className="mt-2 flex min-h-[44px] w-full items-center justify-center text-center text-sm underline" style={{ color: C.mute }}>See a demo (no sign-in, nothing saved)</a>
     </Shell>
+  );
+}
+
+// ─── Request access (a player not yet on the list) ──────────────────────────
+function RequestAccess({ onBack }: { onBack: () => void }) {
+  const [f, setF] = useState({ firstName: "", lastName: "", email: "", phone: "", website: "" });
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null); const [done, setDone] = useState<string | null>(null);
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => { setErr(null); setF((v) => ({ ...v, [k]: e.target.value })); };
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(null);
+    if (!f.firstName.trim() || !f.lastName.trim()) { setErr("Add your first and last name."); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) { setErr("Add your email address."); return; }
+    setBusy(true);
+    try {
+      const r = await call("/request-access", "POST", f);
+      if (r.status === 200) setDone(r.data?.message ?? "Thanks. The SIU staff will check your request.");
+      else setErr(r.data?.message ?? "Could not send. Try again.");
+    } catch { setErr("No connection. Try again."); }
+    setBusy(false);
+  };
+  return (
+    <Shell>
+      <div className="flex flex-col items-center pt-8 text-center"><Crest size={84} /><h1 className="mt-4 text-2xl font-semibold">Request access</h1>
+        <p className="mt-1 text-sm" style={{ color: C.mute }}>For South Island United players. The staff check every request before a login is made.</p></div>
+      {done ? (
+        <div className="mt-6 rounded-2xl p-4" style={{ background: C.card, border: `1px solid ${C.line}` }} data-testid="request-done">
+          <p className="flex items-start gap-2 text-sm"><Check size={18} className="mt-0.5 shrink-0" style={{ color: "#8FC99B" }} />{done}</p>
+          <div className="mt-4"><Btn kind="ghost" onClick={onBack}>Back to sign in</Btn></div>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="mt-6 rounded-2xl p-4" style={{ background: C.card, border: `1px solid ${C.line}` }} data-testid="request-form">
+          <label className="block text-sm" style={{ color: C.mute }}>First name
+            <input autoComplete="given-name" required value={f.firstName} onChange={set("firstName")} className={`${inputCls} mt-1`} style={inputStyle} /></label>
+          <label className="mt-3 block text-sm" style={{ color: C.mute }}>Last name
+            <input autoComplete="family-name" required value={f.lastName} onChange={set("lastName")} className={`${inputCls} mt-1`} style={inputStyle} /></label>
+          <label className="mt-3 block text-sm" style={{ color: C.mute }}>Email
+            <input type="email" autoComplete="email" inputMode="email" required value={f.email} onChange={set("email")} className={`${inputCls} mt-1`} style={inputStyle} /></label>
+          <label className="mt-3 block text-sm" style={{ color: C.mute }}>Mobile (optional)
+            <input type="tel" autoComplete="tel" inputMode="tel" value={f.phone} onChange={set("phone")} className={`${inputCls} mt-1`} style={inputStyle} /></label>
+          {/* A person never sees or fills this. */}
+          <input type="text" name="website" tabIndex={-1} autoComplete="off" value={f.website} onChange={set("website")} aria-hidden="true"
+            style={{ position: "absolute", left: "-9999px", width: 1, height: 1, opacity: 0 }} />
+          <div className="mt-4"><Btn type="submit" disabled={busy}>{busy ? <Loader2 className="animate-spin" size={18} /> : null}Send request</Btn></div>
+          {err && <Msg kind="err">{err}</Msg>}
+        </form>
+      )}
+      {!done && <button type="button" onClick={onBack} className="mt-4 min-h-[44px] w-full text-center text-sm underline" style={{ color: C.mute }}>Back to sign in</button>}
+    </Shell>
+  );
+}
+
+// ─── Staff: approve or decline access requests ──────────────────────────────
+interface AccessRequest { id: number; name: string; email: string; phone: string | null; status: "pending" | "approved" | "declined"; held: boolean; createdAt: string; decidedBy: string | null }
+function AccessRequests() {
+  const [rows, setRows] = useState<AccessRequest[] | null>(null);
+  const [err, setErr] = useState<string | null>(null); const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  const load = useCallback(async () => {
+    try { const r = await call("/staff/requests", "GET"); if (r.status === 200) { setRows(r.data.requests); setErr(null); } else setErr("Could not load requests."); }
+    catch { setErr("No connection."); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const act = async (id: number, what: "approve" | "decline") => {
+    setBusy(id); setErr(null); setMsg(null);
+    try {
+      const r = await call(`/staff/requests/${id}/${what}`, "POST", {});
+      if (r.status === 200) { setRows(r.data.requests); setMsg(what === "approve" ? (r.data.emailed ? "Approved. They've been emailed a link to set a password." : "Approved, but the email did not send. They can use \"First time? Email me a link\".") : "Declined."); }
+      else setErr(r.data?.message ?? "That could not be done.");
+    } catch { setErr("No connection. Try again."); }
+    setBusy(null);
+  };
+  const pending = (rows ?? []).filter((r) => r.status === "pending");
+  const recent = (rows ?? []).filter((r) => r.status !== "pending").slice(0, 10);
+  return (
+    <Card title={`Access requests${pending.length ? ` (${pending.length})` : ""}`}>
+      {!rows && !err && <div className="flex justify-center py-4"><Loader2 className="animate-spin" /></div>}
+      {rows && pending.length === 0 && <p className="text-sm" style={{ color: C.mute }}>No one is waiting.</p>}
+      <ul className="space-y-3">
+        {pending.map((r) => (
+          <li key={r.id} className="rounded-xl p-3" style={{ border: `1px solid ${r.held ? C.gold : C.line}` }} data-testid="access-request">
+            <div className="font-semibold">{r.name}</div>
+            <div className="break-all text-sm" style={{ color: C.mute }}>{r.email}{r.phone ? ` · ${r.phone}` : ""}</div>
+            {r.held && <div className="mt-1 text-xs" style={{ color: C.gold }}>Looks automated. Only approve if you know this player.</div>}
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <Btn onClick={() => act(r.id, "approve")} disabled={busy !== null}>{busy === r.id ? <Loader2 className="animate-spin" size={18} /> : null}Approve</Btn>
+              <Btn kind="ghost" onClick={() => act(r.id, "decline")} disabled={busy !== null}>Decline</Btn>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {msg && <Msg kind="ok">{msg}</Msg>}{err && <Msg kind="err">{err}</Msg>}
+      {recent.length > 0 && (
+        <div className="mt-4">
+          <p className="text-xs" style={{ color: C.mute }}>Last 30 days</p>
+          <ul className="mt-1 text-sm">
+            {recent.map((r) => <li key={r.id} className="flex justify-between gap-2 border-b py-1.5 last:border-0" style={{ borderColor: C.line }}>
+              <span className="truncate">{r.name}</span><span className="shrink-0" style={{ color: r.status === "approved" ? "#8FC99B" : C.mute }}>{r.status === "approved" ? "Approved" : "Declined"}{r.decidedBy ? ` · ${r.decidedBy}` : ""}</span></li>)}
+          </ul>
+        </div>
+      )}
+      <p className="mt-3 text-xs" style={{ color: C.mute }}>Approving adds them to the squad and emails them a link to set a password. Only approve players you know.</p>
+    </Card>
   );
 }
 
@@ -321,8 +429,9 @@ function AthleteCheckInSignedIn() {
       <div className="pt-16 text-center"><Crest size={84} />
         <h1 className="mt-4 text-2xl font-semibold">Kia ora {me.firstName}</h1>
         <p className="mt-3 text-sm" style={{ color: C.mute }}>You're signed in as staff. The squad view is in the SIU Performance app (sign in with this email), and on a laptop in ClubOS, Performance.</p>
-        <button type="button" onClick={signOut} className="mt-6 min-h-[44px] w-full text-center text-sm underline" style={{ color: C.mute }}>Sign out</button>
       </div>
+      <AccessRequests />
+      <button type="button" onClick={signOut} className="mt-6 min-h-[44px] w-full text-center text-sm underline" style={{ color: C.mute }}>Sign out</button>
     </Shell>
   );
   const avail = me.availability && me.availability !== "available" ? (AVAIL[me.availability] ?? me.availability) : null;

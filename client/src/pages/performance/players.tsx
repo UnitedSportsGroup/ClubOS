@@ -4,6 +4,7 @@ import { formatMetric, metricByKey } from "@shared/performance";
 import { ktwTone, massTone, signed } from "@shared/perf-squad";
 import { Pill, AvailBadge, BandPill, DemoBanner, Empty, LevelDot, Loading, LoadError, PageHead, Panel, ScoreFlag, TableWrap, isDemo, td, th, useOverview, niceDay, type BoardPlayer } from "./ui";
 import { AppStaffPanel } from "./app-staff";
+import { AccessRequestsPanel } from "./access-requests";
 
 export const ACCOUNT_WORD: Record<string, string> = { none: "No account", invited: "Invited", active: "Active", disabled: "Disabled" };
 export const ACCOUNT_TONE: Record<string, "grey" | "amber" | "green" | "red"> = { none: "grey", invited: "amber", active: "green", disabled: "red" };
@@ -147,6 +148,7 @@ export default function Players() {
       <PageHead title="Players" blurb="The South Island United squad. See everything in one table, or pick one view. Open a player for their own page."
         right={demo ? undefined : <button type="button" onClick={toDemo} className="h-11 md:h-9 px-3 rounded-md border border-border text-sm hover:bg-muted" data-testid="perf-demo-on">See it with demo data</button>} />
       <DemoBanner />
+      <AccessRequestsPanel demo={demo} />
       {q.isLoading && <Loading />}
       {q.isError && <LoadError error={q.error} onRetry={() => q.refetch()} />}
       {d && (d.players.length === 0 ? (
