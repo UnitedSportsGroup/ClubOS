@@ -399,6 +399,9 @@ const printsTabs: TabDef[] = [
   // separately on the workspace role, not on the tab.
   { slug: "requests", title: "Requests", url: "/admin/print-requests" },
   { slug: "quotes", title: "Quotes", url: "/admin/print-quotes" },
+  // Payment links — Dima puts items on a link and the customer pays by card,
+  // or he asks accounts for a Xero invoice. Not locked: it is Dima's tool.
+  { slug: "payment-links", title: "Payment Links", url: "/admin/print-payment-links" },
   // The FAQs on unitedprints.co.nz + inside the live-chat widget. Not
   // super-admin-locked — Dima owns this content.
   { slug: "faqs", title: "FAQs", url: "/admin/print-faqs" },

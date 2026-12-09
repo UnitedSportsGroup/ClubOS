@@ -626,6 +626,7 @@ const printsNav = [
   // because navFilter then removed every item in the list.
   { tab: "requests", title: "Requests", url: "/admin/print-requests", icon: Inbox },
   { tab: "quotes", title: "Quotes", url: "/admin/print-quotes", icon: Receipt },
+  { tab: "payment-links", title: "Payment Links", url: "/admin/print-payment-links", icon: CreditCard },
   { tab: "faqs", title: "FAQs", url: "/admin/print-faqs", icon: HelpCircle },
   { tab: "expenses", title: "Expenses", url: "/admin/print-expenses", icon: Receipt },
   { tab: "orders", title: "Orders", url: "/admin/print-orders", icon: ShoppingCart },

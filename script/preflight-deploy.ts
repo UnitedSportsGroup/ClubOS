@@ -245,6 +245,8 @@ const CANARIES: Canary[] = [
   { feature: "warehouse products",   path: "/api/admin/warehouse/product-meta",         expect: [401] },
   { feature: "warehouse transfers",  path: "/api/admin/warehouse/transfers",            expect: [401] },
   { feature: "canterbury sport",     path: "/api/admin/canterbury-sport",               expect: [401] },
+  // United Prints payment links (2026-12-09): customers hold links to these. 401 = live.
+  { feature: "print payment links",  path: "/api/admin/print-payment-links",            expect: [401] },
 ];
 
 /** Where each canary's route is declared, so we can tell whether THIS tree
@@ -288,6 +290,7 @@ const SOURCE: Record<string, { file: string; needle: string }> = {
   "/api/admin/cugc/mailer/contacts":      { file: "server/routes.ts",              needle: "/api/admin/cugc/mailer/contacts" },
   "/api/public/unitedprints/quote-materials": { file: "server/print-quote-routes.ts", needle: "quote-materials" },
   "/api/admin/print-requests":            { file: "server/print-request-routes.ts", needle: "/api/admin/print-requests" },
+  "/api/admin/print-payment-links":       { file: "server/print-payment-link-routes.ts", needle: "/api/admin/print-payment-links" },
   "/api/admin/kb/articles":               { file: "server/kb-routes.ts",           needle: "/api/admin/kb/articles" },
   "/api/public/faqs/unitedprints":        { file: "server/faq-routes.ts",           needle: "/api/public/faqs/" },
   "/api/admin/print-expenses":            { file: "server/print-expense-routes.ts", needle: "/api/admin/print-expenses" },

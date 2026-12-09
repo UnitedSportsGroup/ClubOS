@@ -28615,7 +28615,7 @@ async function confirmAndEmailVenueBookingGroup(groupId: string) {
   return updated;
 }
 
-async function handlePrintPaymentSuccess(orderId: number, paymentIntentId: string) {
+export async function handlePrintPaymentSuccess(orderId: number, paymentIntentId: string) {
   const order = await storage.getPrintOrder ? await (storage as any).getPrintOrder(orderId) : null;
   // Fall back to direct DB lookup if no helper exists yet
   let printOrder = order;
@@ -28637,11 +28637,17 @@ async function handlePrintPaymentSuccess(orderId: number, paymentIntentId: strin
   const artworkPath = cfg.artworkPath ?? "upload_now";
   const nextStatus = "paid";
 
-  await storage.updatePrintOrder(orderId, {
-    status: nextStatus,
-    paidCents: printOrder.totalCents,
-    stripePaymentIntentId: paymentIntentId,
-  } as any);
+  // 🔴 ONE winner. The webhook and a payment link's own "I've paid" check can
+  // both arrive for the same payment, and Stripe retries webhooks. Only the
+  // call that moves the order from not-fully-paid to paid goes on to write the
+  // event and send the emails; every other call stops here. (It also stops a
+  // retried webhook dragging an order already in production back to "paid".)
+  const won: any = await db.execute(sql`
+    UPDATE print_orders
+       SET status = 'paid', paid_cents = total_cents, stripe_payment_intent_id = ${paymentIntentId}, updated_at = now()
+     WHERE id = ${orderId} AND paid_cents < total_cents
+    RETURNING id`);
+  if (!won?.rows?.length) return;
 
   await storage.createPrintOrderEvent({
     orderId,

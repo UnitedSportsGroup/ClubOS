@@ -57,10 +57,13 @@ export async function emailOrderPlaced(order: PrintOrder, item: PrintOrderItem |
 
   // A custom tee arrives with its photo already attached — nothing to upload.
   const provided = artworkPath === "provided";
-  const lines = provided && order.description
+  const fromLink = artworkPath === "payment_link";
+  const lines = (provided || fromLink) && order.description
     ? order.description.split("\n").map(l => l.replace(/[<>&]/g, "")).join("<br/>")
     : null;
-  const artworkLine = provided
+  const artworkLine = fromLink
+    ? `<p style="font-size:14px;line-height:1.6">Thanks for paying. If we need anything from you to get started, we'll be in touch.</p>`
+    : provided
     ? `<p style="font-size:14px;line-height:1.6">We have your photo and the mockup you approved. If anything about the print needs checking, we'll email you before we print it.</p>`
     : artworkPath === "design_help"
     ? `<p style="font-size:14px;line-height:1.6">Our design team will be in touch within one working day to start your design.</p>`
@@ -270,4 +273,60 @@ export async function emailQuoteArtworkRequest(quote: PrintQuote, url: string): 
     <p style="font-size:13px;color:#666">Or just reply to this email with the file attached.</p>
   `;
   return sendEmail({ to: quote.customerEmail, from: FROM, replyTo: "orders@unitedprints.co.nz", subject: "Your artwork for your United Prints quote", html: shell("Send us your artwork", body) });
+}
+
+// ── Payment links (Dima → customer, and Dima → accounts for a Xero invoice) ──
+// 🔴 Every value here was typed by staff or a customer, so all of it is escaped.
+const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+
+type LinkLine = { description: string; quantity: number; unitInclGstCents: number; lineInclGstCents: number };
+
+function linesTable(lines: LinkLine[], totalCents: number, gstCents: number): string {
+  const rows = lines.map((l) => `<tr>
+      <td style="padding:8px 0;border-bottom:1px solid #eee;font-size:14px;line-height:1.5">${esc(l.description)}<br/><span style="color:#888;font-size:12px">${l.quantity} × ${money(l.unitInclGstCents)}</span></td>
+      <td style="padding:8px 0;border-bottom:1px solid #eee;font-size:14px;text-align:right;white-space:nowrap;vertical-align:top">${money(l.lineInclGstCents)}</td>
+    </tr>`).join("");
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:16px 0">
+    ${rows}
+    <tr><td style="padding:10px 0 0;font-size:13px;color:#666">Includes GST</td><td style="padding:10px 0 0;font-size:13px;color:#666;text-align:right">${money(gstCents)}</td></tr>
+    <tr><td style="padding:4px 0 0;font-size:16px;font-weight:800">Total</td><td style="padding:4px 0 0;font-size:16px;font-weight:800;text-align:right">${money(totalCents)}</td></tr>
+  </table>`;
+}
+
+/** The customer's link to pay by card. Returns whether Resend accepted it. */
+export async function emailPaymentLink(order: PrintOrder, url: string, lines: LinkLine[], message?: string | null): Promise<boolean> {
+  if (!order.customerEmail) return false;
+  const body = `
+    <p style="font-size:14px;line-height:1.6">Hi ${esc(order.customerName.split(" ")[0])},</p>
+    <p style="font-size:14px;line-height:1.6">${message ? esc(message).replace(/\n/g, "<br/>") : `Here's the payment link for <strong>${esc(order.title)}</strong>.`}</p>
+    <div style="background:#fafafa;border-radius:10px;padding:4px 16px 16px;margin:16px 0">
+      <p style="font-size:13px;color:#666;margin:12px 0 0">${esc(order.orderNumber)}</p>
+      ${linesTable(lines, order.totalCents, order.gstCents)}
+    </div>
+    ${ctaButton(url, `Pay ${money(order.totalCents)} by card`)}
+    <p style="font-size:13px;color:#666;line-height:1.6">The link opens a secure card payment on our site. Prefer to pay by bank transfer? Just reply and we'll send an invoice.</p>
+  `;
+  try {
+    return await sendEmail({ to: order.customerEmail, from: FROM, replyTo: "orders@unitedprints.co.nz", subject: `Payment for ${order.orderNumber} — ${money(order.totalCents)}`, html: shell("Your payment link", body) });
+  } catch (e) { console.error("[Print email] payment link failed:", e); return false; }
+}
+
+/** Dima asks the accounts team to raise a Xero invoice instead of a card link. */
+export async function emailXeroInvoiceRequest(order: PrintOrder, lines: LinkLine[], requestedBy: string, note?: string | null): Promise<boolean> {
+  const body = `
+    <p style="font-size:14px;line-height:1.6"><strong>${esc(requestedBy)}</strong> has asked for a Xero invoice for a United Prints job.</p>
+    <div style="background:#fafafa;border-radius:10px;padding:4px 16px 16px;margin:16px 0;font-size:14px;line-height:1.6">
+      <p style="margin:12px 0 0"><strong>Bill to</strong><br/>
+        ${esc(order.customerCompany || order.customerName)}${order.customerCompany ? `<br/>Attn: ${esc(order.customerName)}` : ""}<br/>
+        ${esc(order.customerEmail || "no email given")}${order.customerPhone ? ` · ${esc(order.customerPhone)}` : ""}</p>
+      <p style="margin:12px 0 0"><strong>Reference</strong> ${esc(order.orderNumber)} — ${esc(order.title)}</p>
+      ${linesTable(lines, order.totalCents, order.gstCents)}
+    </div>
+    ${note ? `<p style="font-size:14px;line-height:1.6"><strong>Note from ${esc(requestedBy.split(" ")[0])}:</strong> ${esc(note)}</p>` : ""}
+    <p style="font-size:13px;color:#666;line-height:1.6">Prices are each, including GST (United Prints sales). Once it's paid, mark the order paid in ClubOS so the shop knows to start.</p>
+    ${ctaButton(`https://app.usg.co.nz/admin/print-orders/${order.id}`, "Open the order in ClubOS")}
+  `;
+  try {
+    return await sendEmail({ to: "accounts@cufc.co.nz", from: FROM, replyTo: "orders@unitedprints.co.nz", subject: `Xero invoice please — ${order.orderNumber} — ${String(order.customerCompany || order.customerName).replace(/[\r\n]+/g, " ")} — ${money(order.totalCents)}`, html: shell("Xero invoice request", body) });
+  } catch (e) { console.error("[Print email] xero request failed:", e); return false; }
 }

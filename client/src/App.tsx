@@ -270,6 +270,8 @@ const PrintsLanding = lazy(() => import("@/pages/prints-landing"));
 const PrintsEmail = lazy(() => import("@/pages/prints-email"));
 const PrintsJobs = lazy(() => import("@/pages/prints-jobs"));
 const PrintsQuotes = lazy(() => import("@/pages/prints-quotes"));
+const PrintsPaymentLinks = lazy(() => import("@/pages/prints-payment-links"));
+const PrintPayPage = lazy(() => import("@/pages/print-pay"));
 const PrintsOrderDetail = lazy(() => import("@/pages/prints-order-detail"));
 const PrintsMaterials = lazy(() => import("@/pages/prints-materials"));
 const PrintsIntegrations = lazy(() => import("@/pages/prints-integrations"));
@@ -416,6 +418,7 @@ function AdminRouter() {
             tabs.ts entry alone 404s, which is exactly what Live Chat did. */}
         <Route path="/admin/print-requests" component={PrintsRequests} />
         <Route path="/admin/print-quotes" component={PrintsQuotes} />
+        <Route path="/admin/print-payment-links" component={PrintsPaymentLinks} />
         <Route path="/admin/print-faqs" component={PrintsFaqs} />
         <Route path="/admin/print-expenses" component={PrintsExpenses} />
         <Route path="/admin/print-orders/:id" component={PrintsOrderDetail} />
@@ -1074,6 +1077,7 @@ function App() {
             <Route path="/print/artwork/:token" component={PrintArtworkPage} />
             <Route path="/print/dtf" component={PrintDtfPage} />
             <Route path="/print/pet-tees" component={PrintPetTeesPage} />
+            <Route path="/print/pay/:token" component={PrintPayPage} />
             <Route path="/print" component={PrintHub} />
             <Route path="/print/configure/:slug" component={PrintConfigure} />
             <Route path="/print/checkout" component={PrintCheckout} />

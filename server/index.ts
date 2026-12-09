@@ -199,6 +199,10 @@ app.use(attributionCookieMiddleware);
   // Custom one-off tees (pet tees) on shop.unitedprints.co.nz.
   const { registerCustomTeeRoutes } = await import("./custom-tee-routes");
   registerCustomTeeRoutes(app);
+  // Payment links — Dima puts items on a link, the customer pays by card on
+  // shop.unitedprints.co.nz/print/pay/:token, or accounts raise a Xero invoice.
+  const { registerPrintPaymentLinkRoutes } = await import("./print-payment-link-routes");
+  registerPrintPaymentLinkRoutes(app);
 
   // Internal print requests — club staff ask the print shop for something,
   // Dima approves it into a job or declines it. Gated by requireTab("requests");
