@@ -2,11 +2,25 @@
 // Makes throwaway links (customer "ZZ Paylink Test", NO email sent, no Xero
 // request sent), exercises the admin + public routes, then deletes them.
 //   npx tsx --env-file=.env script/_verify-print-payment-links-live.ts
-import fs from "fs"; import pg from "pg";
+// Signs in as a THROWAWAY United Prints team_member holding only this tab
+// (the shape of a staff member who is not Daniel), plus one holding a
+// different tab (must be refused). Both are deleted at the end.
+import pg from "pg"; import bcrypt from "bcryptjs";
 const BASE = process.env.BASE || "https://app.usg.co.nz";
 const SHOP = process.env.SHOP || "https://shop.unitedprints.co.nz";
-const session = JSON.parse(fs.readFileSync(process.env.CLUBOS_SESSION_FILE || "/Users/danielmeyn/Desktop/AIOS/DanielMeynOS/credentials/clubos-session.json", "utf8"));
-const H = (ws = "united-prints") => ({ Cookie: session.cookie, "Content-Type": "application/json", "X-Workspace-Slug": ws });
+const users: number[] = [];
+async function account(tag: string, tabs: string[]): Promise<string> {
+  const email = `_paylinks_${tag}_${Date.now()}@usg.co.nz`;
+  const pw = `P${Math.random().toString(36).slice(2)}!aA9`;
+  const { rows } = await db.query(`INSERT INTO users (email, first_name, last_name, password, role, active) VALUES ($1, 'Paylinks', 'Probe', $2, 'team_member', true) RETURNING id`, [email, await bcrypt.hash(pw, 10)]);
+  users.push(rows[0].id);
+  await db.query(`INSERT INTO user_organizations (user_id, organization_id, role, tabs) VALUES ($1, 8, 'team_member', $2)`, [rows[0].id, JSON.stringify(tabs)]);
+  const res = await fetch(`${BASE}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password: pw }) });
+  if (!res.ok) throw new Error(`login ${tag} failed ${res.status}`);
+  return (res.headers.get("set-cookie") || "").split(";")[0];
+}
+let cookie = "";
+const H = (ws = "united-prints") => ({ Cookie: cookie, "Content-Type": "application/json", "X-Workspace-Slug": ws });
 const api = async (m: string, p: string, b?: any, ws?: string) => { const r = await fetch(BASE + p, { method: m, headers: H(ws), body: b ? JSON.stringify(b) : undefined }); return { status: r.status, json: await r.json().catch(() => ({})) as any }; };
 const pub = async (m: string, p: string) => { const r = await fetch(SHOP + p, { method: m, headers: { "Content-Type": "application/json" }, body: m === "POST" ? "{}" : undefined }); return { status: r.status, json: await r.json().catch(() => ({})) as any }; };
 const db = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
@@ -14,8 +28,11 @@ let pass = 0, fail = 0; const ok = (c: boolean, m: string) => { c ? pass++ : fai
 await db.connect();
 const made: number[] = [];
 try {
+  const other = await account("other", ["faqs"]);
+  ok((await fetch(BASE + "/api/admin/print-payment-links", { headers: { Cookie: other, "X-Workspace-Slug": "united-prints" } })).status === 403, "staff without the tab are refused");
+  cookie = await account("staff", ["payment-links"]);
   ok((await fetch(BASE + "/api/admin/print-payment-links")).status === 401, "admin list needs a login");
-  ok((await api("GET", "/api/admin/print-payment-links", undefined, "christchurch-united")).status === 404, "another workspace gets 404");
+  { const s = (await api("GET", "/api/admin/print-payment-links", undefined, "christchurch-united")).status; ok(s === 404 || s === 403, `another workspace is refused (${s})`); }
 
   const items = [{ description: "ZZ test mesh banner 3m × 1m", quantity: 2, unitInclGstCents: 11500 }, { description: "ZZ eyelets", quantity: 1, unitInclGstCents: 1 }];
   ok((await api("POST", "/api/admin/print-payment-links", { customerName: "ZZ Paylink Test", items: [{ description: "x", quantity: 0, unitInclGstCents: 100 }] })).status === 400, "refused: quantity 0");
@@ -75,8 +92,9 @@ try {
   const v2 = await pub("POST", `/api/public/unitedprints/pay/${tok2}/intent`);
   ok(v2.json.paid === true && !v2.json.clientSecret, "a paid link offers no card form");
 } finally {
-  if (made.length) await db.query(`DELETE FROM print_orders WHERE id = ANY($1::int[]) AND customer_name = 'ZZ Paylink Test'`, [made]);
-  console.log(`cleaned up ${made.length} throwaway link(s)`);
+  if (made.filter(Boolean).length) await db.query(`DELETE FROM print_orders WHERE id = ANY($1::int[]) AND customer_name = 'ZZ Paylink Test'`, [made.filter(Boolean)]);
+  for (const u of users) { await db.query(`DELETE FROM user_organizations WHERE user_id=$1`, [u]).catch(() => {}); await db.query(`DELETE FROM users WHERE id=$1`, [u]).catch((e) => console.log("user cleanup", e.message)); }
+  console.log(`cleaned up ${made.length} throwaway link(s), ${users.length} probe account(s)`);
   await db.end();
 }
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

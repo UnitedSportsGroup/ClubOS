@@ -129,7 +129,7 @@ export default function PrintPayPage() {
               {paid ? "Your payment is in. We've emailed your receipt, and we'll be in touch about the job."
                 : done === "processing" ? "Your payment is being processed. We'll email you as soon as it clears."
                 : data.state === "cancelled" ? "This payment link has been cancelled. Call us on 0800 800 199 if you think that's a mistake."
-                : <>Here's what you're paying for{data.company ? <> for <strong>{data.company}</strong></> : null}.</>}
+                : <>Here's your payment{data.company ? <> for <strong>{data.company}</strong></> : null}. Check the items, then pay by card below.</>}
             </p>
 
             <section className="mt-6 rounded-3xl border border-[#cbd1de] bg-white p-5 sm:p-6" data-testid="pay-link-summary">
