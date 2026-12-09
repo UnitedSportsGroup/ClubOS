@@ -23,7 +23,7 @@ ARG GIT_SHA
 ENV BUILD_SHA=$GIT_SHA
 
 COPY . .
-RUN npm run build
+RUN NODE_OPTIONS=--max-old-space-size=6144 npm run build
 
 FROM node:20-slim AS runner
 
