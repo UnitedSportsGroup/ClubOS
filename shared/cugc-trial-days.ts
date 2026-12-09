@@ -5,7 +5,7 @@
  *
  * Daniel, 5 Dec 2026: "create a free trial day on the 12th december 10:30am,
  * for beginners level 1". Ages, finish time and places were not given; Daniel
- * said "just build it now" to the proposed defaults (ages 5–8, 10:30–11:30am,
+ * said "just build it now" to the proposed defaults (ages 5–8, 10:30–11:30am — moved to 11am–12pm on 9 Dec at Daniel's ask,
  * 20 places). Change them HERE — the server reads date, time and capacity from
  * this list and never from the browser.
  *
@@ -25,7 +25,7 @@ export const CUGC_TRIAL_DAYS: CugcTrialDay[] = [
     slug: "trial-day-2026-12-12",
     title: "Beginners Level 1 — Free Trial Day",
     date: "2026-12-12",
-    label: "Saturday 12 December · 10:30–11:30am",
+    label: "Saturday 12 December · 11:00am–12:00pm",
     capacity: 20,
     ages: "5–8 years",
   },
