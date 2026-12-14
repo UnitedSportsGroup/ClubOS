@@ -71,26 +71,24 @@ const T1_27 = "t1-2027";
 
 export const CUGC_CLASSES: Record<string, CugcClass[]> = {
   gymplay: [
-    // Term 1 2027 (Daniel, 14 Dec): ages 3–4, Mon + Wed 3:30, Sat 9:30, and the
-    // Sunday 9:30 open training — all on the $179 all-access pass.
-    { id: "gymplay-sun-0930", label: "Sunday 9:30–10:15am", weekday: 0, start: "09:30", end: "10:15", terms: [T1_27] },
-    { id: "gymplay-mon-1530", label: "Monday 3:30–4:15pm", weekday: 1, start: "15:30", end: "16:15", terms: [T4, T1_27] },
-    { id: "gymplay-wed-1530", label: "Wednesday 3:30–4:15pm", weekday: 3, start: "15:30", end: "16:15", terms: [T1_27] },
+    // Term 1 2027 (Daniel, 14 Dec): GymPlay is now ages 5–6 (the old 3–6
+    // class's 3–4s are GymFun). Mon + Wed 4:30, Sat 10:30, Sun 10:30 open
+    // training — all on the $179 all-access pass.
+    { id: "gymplay-sun-1030", label: "Sunday 10:30–11:15am", weekday: 0, start: "10:30", end: "11:15", terms: [T1_27] },
+    { id: "gymplay-mon-1530", label: "Monday 3:30–4:15pm", weekday: 1, start: "15:30", end: "16:15", terms: [T4] },
+    { id: "gymplay-mon-1630", label: "Monday 4:30–5:15pm", weekday: 1, start: "16:30", end: "17:15", terms: [T1_27] },
+    { id: "gymplay-wed-1630", label: "Wednesday 4:30–5:15pm", weekday: 3, start: "16:30", end: "17:15", terms: [T1_27] },
     { id: "gymplay-tue-1600", label: "Tuesday 4:00–4:45pm", weekday: 2, start: "16:00", end: "16:45", terms: [T4] },
     { id: "gymplay-wed-1600", label: "Wednesday 4:00–4:45pm", weekday: 3, start: "16:00", end: "16:45", terms: [T3, T4] },
     { id: "gymplay-thu-1545", label: "Thursday 3:45–4:30pm", weekday: 4, start: "15:45", end: "16:30", terms: [T4] },
     { id: "gymplay-fri-1600", label: "Friday 4:00–4:45pm", weekday: 5, start: "16:00", end: "16:45", terms: [T4] },
-    { id: "gymplay-sat-0930", label: "Saturday 9:30–10:15am", weekday: 6, start: "09:30", end: "10:15", terms: [T3, T4, T1_27] },
-    // Not on the Term 4 sheet.
-    { id: "gymplay-sat-1030", label: "Saturday 10:30–11:15am", weekday: 6, start: "10:30", end: "11:15", terms: [T3] },
+    { id: "gymplay-sat-0930", label: "Saturday 9:30–10:15am", weekday: 6, start: "09:30", end: "10:15", terms: [T3, T4] },
+    // Not on the Term 4 sheet; back for Term 1 2027 as the 5–6 Saturday class.
+    { id: "gymplay-sat-1030", label: "Saturday 10:30–11:15am", weekday: 6, start: "10:30", end: "11:15", terms: [T3, T1_27] },
   ],
   gymbasics: [
-    // Term 1 2027 (Daniel, 14 Dec): ages 5–6, 45 minutes, Mon + Wed 4:30,
-    // Sat 10:30, and the Sunday 10:30 open training — all on the pass.
-    { id: "gymbasics-sun-1030", label: "Sunday 10:30–11:15am", weekday: 0, start: "10:30", end: "11:15", terms: [T1_27] },
-    { id: "gymbasics-mon-1630", label: "Monday 4:30–5:15pm", weekday: 1, start: "16:30", end: "17:15", terms: [T1_27] },
-    { id: "gymbasics-wed-1630", label: "Wednesday 4:30–5:15pm", weekday: 3, start: "16:30", end: "17:15", terms: [T1_27] },
-    { id: "gymbasics-sat-1030", label: "Saturday 10:30–11:15am", weekday: 6, start: "10:30", end: "11:15", terms: [T1_27] },
+    // Term 1 2027 (Daniel, 14 Dec): GymBasics is ages 7–9, Wednesday 5–6pm.
+    { id: "gymbasics-wed-1700", label: "Wednesday 5:00–6:00pm", weekday: 3, start: "17:00", end: "18:00", terms: [T1_27] },
     { id: "gymbasics-tue-1600", label: "Tuesday 4:00–5:30pm", weekday: 2, start: "16:00", end: "17:30", terms: [T3, T4] },
     { id: "gymbasics-thu-1600", label: "Thursday 4:00–5:30pm", weekday: 4, start: "16:00", end: "17:30", terms: [T4] },
     { id: "gymbasics-sat-0900", label: "Saturday 9:00–10:30am", weekday: 6, start: "09:00", end: "10:30", terms: [T3, T4] },
@@ -101,6 +99,20 @@ export const CUGC_CLASSES: Record<string, CugcClass[]> = {
   ],
   gymskills: [
     { id: "gymskills-fri-1600", label: "Friday 4:00–5:00pm", weekday: 5, start: "16:00", end: "17:00", terms: [T4] },
+    // Term 1 2027 (Daniel, 14 Dec): GymSkills is ages 10–14+, Friday 5–6pm.
+    { id: "gymskills-fri-1700", label: "Friday 5:00–6:00pm", weekday: 5, start: "17:00", end: "18:00", terms: [T1_27] },
+  ],
+  // Term 1 2027 (Daniel, 14 Dec): ages 3–4 — the 3–4s of the old GymPlay.
+  // Mon + Wed 3:30, Sat 9:30, Sun 9:30 open training, $179 all-access.
+  gymfun: [
+    { id: "gymfun-sun-0930", label: "Sunday 9:30–10:15am", weekday: 0, start: "09:30", end: "10:15", terms: [T1_27] },
+    { id: "gymfun-mon-1530", label: "Monday 3:30–4:15pm", weekday: 1, start: "15:30", end: "16:15", terms: [T1_27] },
+    { id: "gymfun-wed-1530", label: "Wednesday 3:30–4:15pm", weekday: 3, start: "15:30", end: "16:15", terms: [T1_27] },
+    { id: "gymfun-sat-0930", label: "Saturday 9:30–10:15am", weekday: 6, start: "09:30", end: "10:15", terms: [T1_27] },
+  ],
+  // Term 1 2027 (Daniel, 14 Dec): Toddlers, Wednesday 10:30–11:00am, $149.
+  toddlers: [
+    { id: "toddlers-wed-1030", label: "Wednesday 10:30–11:00am", weekday: 3, start: "10:30", end: "11:00", terms: [T1_27] },
   ],
 };
 
@@ -128,14 +140,16 @@ export const CUGC_CLASSES: Record<string, CugcClass[]> = {
 export const CUGC_OPTION_CLASSES: Record<string, { classIds: string[]; perWeek: 1 | 2 | "all" }> = {
   // Term 1 2027: one $179 pass, come to as many sessions as you like (Daniel,
   // 14 Dec). perWeek "all" = ONE choice covering every class that runs.
+  "gymfun|All access · unlimited sessions": {
+    classIds: ["gymfun-sun-0930", "gymfun-mon-1530", "gymfun-wed-1530", "gymfun-sat-0930"],
+    perWeek: "all",
+  },
   "gymplay|All access · unlimited sessions": {
-    classIds: ["gymplay-sun-0930", "gymplay-mon-1530", "gymplay-wed-1530", "gymplay-sat-0930"],
+    classIds: ["gymplay-sun-1030", "gymplay-mon-1630", "gymplay-wed-1630", "gymplay-sat-1030"],
     perWeek: "all",
   },
-  "gymbasics|All access · unlimited sessions": {
-    classIds: ["gymbasics-sun-1030", "gymbasics-mon-1630", "gymbasics-wed-1630", "gymbasics-sat-1030"],
-    perWeek: "all",
-  },
+  "gymbasics|Once a week": { classIds: ["gymbasics-wed-1700"], perWeek: 1 },
+  "toddlers|Once a week": { classIds: ["toddlers-wed-1030"], perWeek: 1 },
   "gymplay|1–2 sessions per week": {
     classIds: [
       "gymplay-mon-1530", "gymplay-tue-1600", "gymplay-wed-1600", "gymplay-thu-1545",
@@ -157,7 +171,7 @@ export const CUGC_OPTION_CLASSES: Record<string, { classIds: string[]; perWeek: 
     perWeek: 1,
   },
   "gymskills|Once a week": {
-    classIds: ["gymskills-fri-1600"],
+    classIds: ["gymskills-fri-1600", "gymskills-fri-1700"],
     perWeek: 1,
   },
 };
@@ -329,6 +343,6 @@ export function onClassRoll(programSlug: string, classId: string, termId: string
  */
 export type CugcOpenTraining = { programSlug: string; title: string; ages: string; classId: string; label: string; weekday: number };
 export const CUGC_OPEN_TRAINING: CugcOpenTraining[] = [
-  { programSlug: "gymplay", title: "GymPlay", ages: "3–4 years", classId: "gymplay-sun-0930", label: "Sunday 9:30–10:15am", weekday: 0 },
-  { programSlug: "gymbasics", title: "GymBasics", ages: "5–6 years", classId: "gymbasics-sun-1030", label: "Sunday 10:30–11:15am", weekday: 0 },
+  { programSlug: "gymfun", title: "GymFun", ages: "3–4 years", classId: "gymfun-sun-0930", label: "Sunday 9:30–10:15am", weekday: 0 },
+  { programSlug: "gymplay", title: "GymPlay", ages: "5–6 years", classId: "gymplay-sun-1030", label: "Sunday 10:30–11:15am", weekday: 0 },
 ];

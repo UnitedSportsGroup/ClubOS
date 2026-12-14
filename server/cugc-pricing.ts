@@ -35,29 +35,32 @@ export type CugcProgram = {
 // same as this term"). 🔴 Option LABELS are a contract with stored rows — the
 // roll finds a child's classes by them — so none was reworded.
 export const CUGC_PROGRAMS: CugcProgram[] = [
-  // Term 1 2027 (Daniel, 14 Dec 2026): GymPlay and GymBasics become ONE
-  // all-access pass each, $179 a term, any session Mon/Wed/Sat/Sun. The old
-  // options ("1–2 sessions per week", "Ages 5–7 · once/twice a week") are no
-  // longer sold; their keys stay in CUGC_OPTION_CLASSES for Term 3–4 rolls.
-  // GymSkills 8+ has no Term 1 classes and is off sale (back = re-add it here
-  // and on the site, with its classes for the term).
+  // Term 1 2027 (Daniel, 14 Dec 2026): four age bands + Toddlers.
+  //   GymFun 3–4 + GymPlay 5–6 — $179 all-access, any session Mon/Wed/Sat/Sun
+  //   GymBasics 7–9 (Wed 5–6pm) + GymSkills 10–14+ (Fri 5–6pm) — $199
+  //   Toddlers (Wed 10:30–11am) — $149
+  // Slugs follow the NAMES, so gymplay/gymbasics/gymskills keep their
+  // Term 3–4 rows (older age bands) and only the old options stop selling;
+  // their keys stay in CUGC_OPTION_CLASSES for those terms' rolls.
   {
-    slug: "gymplay",
-    title: "GymPlay",
-    ages: "3–4 years",
-    image: "/img/program-1.jpg",
-    options: [
-      { label: "All access · unlimited sessions", price: 179, times: ["Any session · Monday, Wednesday, Saturday + Sunday"] },
-    ],
+    slug: "toddlers", title: "Toddlers", ages: "Toddlers", image: "/img/program-1.jpg",
+    options: [{ label: "Once a week", price: 149, times: ["Wednesday 10:30–11:00am"] }],
   },
   {
-    slug: "gymbasics",
-    title: "GymBasics",
-    ages: "5–6 years",
-    image: "/img/program-2.jpg",
-    options: [
-      { label: "All access · unlimited sessions", price: 179, times: ["Any session · Monday, Wednesday, Saturday + Sunday"] },
-    ],
+    slug: "gymfun", title: "GymFun", ages: "3–4 years", image: "/img/program-1.jpg",
+    options: [{ label: "All access · unlimited sessions", price: 179, times: ["Any session · Monday, Wednesday, Saturday + Sunday"] }],
+  },
+  {
+    slug: "gymplay", title: "GymPlay", ages: "5–6 years", image: "/img/program-2.jpg",
+    options: [{ label: "All access · unlimited sessions", price: 179, times: ["Any session · Monday, Wednesday, Saturday + Sunday"] }],
+  },
+  {
+    slug: "gymbasics", title: "GymBasics", ages: "7–9 years", image: "/img/program-2.jpg",
+    options: [{ label: "Once a week", price: 199, times: ["Wednesday 5:00–6:00pm"] }],
+  },
+  {
+    slug: "gymskills", title: "GymSkills", ages: "10–14+ years", image: "/img/club.jpg",
+    options: [{ label: "Once a week", price: 199, times: ["Friday 5:00–6:00pm"] }],
   },
   {
     slug: "competitive",
