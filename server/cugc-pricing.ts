@@ -35,39 +35,28 @@ export type CugcProgram = {
 // same as this term"). 🔴 Option LABELS are a contract with stored rows — the
 // roll finds a child's classes by them — so none was reworded.
 export const CUGC_PROGRAMS: CugcProgram[] = [
+  // Term 1 2027 (Daniel, 14 Dec 2026): GymPlay and GymBasics become ONE
+  // all-access pass each, $179 a term, any session Mon/Wed/Sat/Sun. The old
+  // options ("1–2 sessions per week", "Ages 5–7 · once/twice a week") are no
+  // longer sold; their keys stay in CUGC_OPTION_CLASSES for Term 3–4 rolls.
+  // GymSkills 8+ has no Term 1 classes and is off sale (back = re-add it here
+  // and on the site, with its classes for the term).
   {
     slug: "gymplay",
     title: "GymPlay",
-    ages: "3–6 years",
+    ages: "3–4 years",
     image: "/img/program-1.jpg",
     options: [
-      {
-        label: "1–2 sessions per week",
-        price: 165,
-        times: [
-          "Monday 3:30–4:15pm", "Tuesday 4:00–4:45pm", "Wednesday 4:00–4:45pm",
-          "Thursday 3:45–4:30pm", "Friday 4:00–4:45pm", "Saturday 9:30–10:15am",
-        ],
-      },
+      { label: "All access · unlimited sessions", price: 179, times: ["Any session · Monday, Wednesday, Saturday + Sunday"] },
     ],
   },
   {
     slug: "gymbasics",
     title: "GymBasics",
-    ages: "5–7 years",
+    ages: "5–6 years",
     image: "/img/program-2.jpg",
     options: [
-      { label: "Ages 5–7 · once a week", price: 250, times: ["Tuesday 4:00–5:30pm", "Thursday 4:00–5:30pm", "Saturday 9:00–10:30am"] },
-      { label: "Ages 5–7 · twice a week", price: 350, times: ["Tuesday + Thursday", "Tuesday + Saturday", "Thursday + Saturday"] },
-    ],
-  },
-  {
-    slug: "gymskills",
-    title: "GymSkills",
-    ages: "8+ years",
-    image: "/img/club.jpg",
-    options: [
-      { label: "Once a week", price: 195, times: ["Friday 4:00–5:00pm"] },
+      { label: "All access · unlimited sessions", price: 179, times: ["Any session · Monday, Wednesday, Saturday + Sunday"] },
     ],
   },
   {

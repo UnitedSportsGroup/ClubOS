@@ -20,16 +20,11 @@ export type CugcTrialDay = {
   ages: string;          // shown on the page only — never blocks a booking
 };
 
-export const CUGC_TRIAL_DAYS: CugcTrialDay[] = [
-  {
-    slug: "trial-day-2026-12-12",
-    title: "Beginners Level 1 — Free Trial Day",
-    date: "2026-12-12",
-    label: "Saturday 12 December · 10:30–11:00am",
-    capacity: 20,
-    ages: "5–8 years",
-  },
-];
+// The Beginners Level 1 trial day (Sat 12 Dec 2026, 10:30–11:00am) has run and
+// was removed 2026-12-14 (Daniel). Its bookings stay in Free Sessions under
+// slug "trial-day-2026-12-12". Free trials now go to the Sunday open trainings
+// (CUGC_OPEN_TRAINING in shared/cugc-classes.ts).
+export const CUGC_TRIAL_DAYS: CugcTrialDay[] = [];
 
 export function cugcTrialDay(slug: string): CugcTrialDay | undefined {
   return CUGC_TRIAL_DAYS.find((t) => t.slug === slug);

@@ -67,19 +67,30 @@ export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thurs
  */
 const T3 = "t3-2026";
 const T4 = "t4-2026";
+const T1_27 = "t1-2027";
 
 export const CUGC_CLASSES: Record<string, CugcClass[]> = {
   gymplay: [
-    { id: "gymplay-mon-1530", label: "Monday 3:30–4:15pm", weekday: 1, start: "15:30", end: "16:15", terms: [T4] },
+    // Term 1 2027 (Daniel, 14 Dec): ages 3–4, Mon + Wed 3:30, Sat 9:30, and the
+    // Sunday 9:30 open training — all on the $179 all-access pass.
+    { id: "gymplay-sun-0930", label: "Sunday 9:30–10:15am", weekday: 0, start: "09:30", end: "10:15", terms: [T1_27] },
+    { id: "gymplay-mon-1530", label: "Monday 3:30–4:15pm", weekday: 1, start: "15:30", end: "16:15", terms: [T4, T1_27] },
+    { id: "gymplay-wed-1530", label: "Wednesday 3:30–4:15pm", weekday: 3, start: "15:30", end: "16:15", terms: [T1_27] },
     { id: "gymplay-tue-1600", label: "Tuesday 4:00–4:45pm", weekday: 2, start: "16:00", end: "16:45", terms: [T4] },
     { id: "gymplay-wed-1600", label: "Wednesday 4:00–4:45pm", weekday: 3, start: "16:00", end: "16:45", terms: [T3, T4] },
     { id: "gymplay-thu-1545", label: "Thursday 3:45–4:30pm", weekday: 4, start: "15:45", end: "16:30", terms: [T4] },
     { id: "gymplay-fri-1600", label: "Friday 4:00–4:45pm", weekday: 5, start: "16:00", end: "16:45", terms: [T4] },
-    { id: "gymplay-sat-0930", label: "Saturday 9:30–10:15am", weekday: 6, start: "09:30", end: "10:15", terms: [T3, T4] },
+    { id: "gymplay-sat-0930", label: "Saturday 9:30–10:15am", weekday: 6, start: "09:30", end: "10:15", terms: [T3, T4, T1_27] },
     // Not on the Term 4 sheet.
     { id: "gymplay-sat-1030", label: "Saturday 10:30–11:15am", weekday: 6, start: "10:30", end: "11:15", terms: [T3] },
   ],
   gymbasics: [
+    // Term 1 2027 (Daniel, 14 Dec): ages 5–6, 45 minutes, Mon + Wed 4:30,
+    // Sat 10:30, and the Sunday 10:30 open training — all on the pass.
+    { id: "gymbasics-sun-1030", label: "Sunday 10:30–11:15am", weekday: 0, start: "10:30", end: "11:15", terms: [T1_27] },
+    { id: "gymbasics-mon-1630", label: "Monday 4:30–5:15pm", weekday: 1, start: "16:30", end: "17:15", terms: [T1_27] },
+    { id: "gymbasics-wed-1630", label: "Wednesday 4:30–5:15pm", weekday: 3, start: "16:30", end: "17:15", terms: [T1_27] },
+    { id: "gymbasics-sat-1030", label: "Saturday 10:30–11:15am", weekday: 6, start: "10:30", end: "11:15", terms: [T1_27] },
     { id: "gymbasics-tue-1600", label: "Tuesday 4:00–5:30pm", weekday: 2, start: "16:00", end: "17:30", terms: [T3, T4] },
     { id: "gymbasics-thu-1600", label: "Thursday 4:00–5:30pm", weekday: 4, start: "16:00", end: "17:30", terms: [T4] },
     { id: "gymbasics-sat-0900", label: "Saturday 9:00–10:30am", weekday: 6, start: "09:00", end: "10:30", terms: [T3, T4] },
@@ -114,7 +125,17 @@ export const CUGC_CLASSES: Record<string, CugcClass[]> = {
  * Keys for options no longer sold ("gymbasics|Ages 8+ · once a week") STAY:
  * every Term 3 registration that bought one still needs its roll.
  */
-export const CUGC_OPTION_CLASSES: Record<string, { classIds: string[]; perWeek: 1 | 2 }> = {
+export const CUGC_OPTION_CLASSES: Record<string, { classIds: string[]; perWeek: 1 | 2 | "all" }> = {
+  // Term 1 2027: one $179 pass, come to as many sessions as you like (Daniel,
+  // 14 Dec). perWeek "all" = ONE choice covering every class that runs.
+  "gymplay|All access · unlimited sessions": {
+    classIds: ["gymplay-sun-0930", "gymplay-mon-1530", "gymplay-wed-1530", "gymplay-sat-0930"],
+    perWeek: "all",
+  },
+  "gymbasics|All access · unlimited sessions": {
+    classIds: ["gymbasics-sun-1030", "gymbasics-mon-1630", "gymbasics-wed-1630", "gymbasics-sat-1030"],
+    perWeek: "all",
+  },
   "gymplay|1–2 sessions per week": {
     classIds: [
       "gymplay-mon-1530", "gymplay-tue-1600", "gymplay-wed-1600", "gymplay-thu-1545",
@@ -191,6 +212,13 @@ export function optionChoices(programSlug: string, optionLabel: string, termId: 
     .filter((c): c is CugcClass => !!c && classRunsInTerm(c, termId))
     .sort((a, b) => a.weekday - b.weekday || a.start.localeCompare(b.start));
 
+  if (entry.perWeek === "all") {
+    // Monday-first reading order ("Monday, Wednesday, Saturday + Sunday").
+    if (!running.length) return [];
+    const days = [...running].sort((a, b) => ((a.weekday + 6) % 7) - ((b.weekday + 6) % 7)).map((c) => WEEKDAY_NAMES[c.weekday]);
+    const label = days.length === 1 ? `Any session · ${days[0]}` : `Any session · ${days.slice(0, -1).join(", ")} + ${days[days.length - 1]}`;
+    return [{ label, classIds: running.map((c) => c.id) }];
+  }
   if (entry.perWeek === 1) return running.map((c) => ({ label: c.label, classIds: [c.id] }));
 
   const pairs: { a: CugcClass; b: CugcClass }[] = [];
@@ -292,3 +320,15 @@ export function onClassRoll(programSlug: string, classId: string, termId: string
   const klass = (CUGC_CLASSES[programSlug] ?? []).find((c) => c.id === classId);
   return !!klass && classRunsInTerm(klass, termId);
 }
+
+/**
+ * Free OPEN TRAINING — where a free trial goes from Term 1 2027 (Daniel,
+ * 14 Dec): its own Sunday sessions, so a trialist is never booked into a
+ * paying class on a weekday. The free-session endpoint accepts ONLY these,
+ * on a Sunday inside a term, and takes the label from here, never the browser.
+ */
+export type CugcOpenTraining = { programSlug: string; title: string; ages: string; classId: string; label: string; weekday: number };
+export const CUGC_OPEN_TRAINING: CugcOpenTraining[] = [
+  { programSlug: "gymplay", title: "GymPlay", ages: "3–4 years", classId: "gymplay-sun-0930", label: "Sunday 9:30–10:15am", weekday: 0 },
+  { programSlug: "gymbasics", title: "GymBasics", ages: "5–6 years", classId: "gymbasics-sun-1030", label: "Sunday 10:30–11:15am", weekday: 0 },
+];

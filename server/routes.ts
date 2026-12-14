@@ -59,7 +59,7 @@ import {
   CUGC_TERMS, resolveTermForSale, termStatus, isSellable, defaultTerm,
   termByName, termWindowLabel, type CugcTerm,
 } from "@shared/cugc-terms";
-import { allClasses, classById, classesForRegistration, onClassRoll, classDatesInTerm, classRunsInTerm, optionChoices, CUGC_CLASSES } from "@shared/cugc-classes";
+import { CUGC_OPEN_TRAINING, allClasses, classById, classesForRegistration, onClassRoll, classDatesInTerm, classRunsInTerm, optionChoices, CUGC_CLASSES } from "@shared/cugc-classes";
 import * as splitPay from "./split-pay";
 import { markInvoicePaidByPaymentIntent } from "./invoice-routes";
 import * as rewards from "./rewards";
@@ -26604,7 +26604,12 @@ export async function registerRoutes(
       // A one-off trial day (shared/cugc-trial-days.ts) fixes its own date,
       // time and places — never taken from the browser.
       const trial = cugcTrialDay(programSlug);
-      const sessionLabel = trial ? trial.label : String(req.body.sessionLabel || "").trim().slice(0, 80);
+      // 🔴 Free trials go ONLY to the Sunday open trainings from Term 1 2027
+      // (Daniel, 14 Dec 2026: "so it doesn't mix with the paying members").
+      // The label comes from CUGC_OPEN_TRAINING, never the browser; the date
+      // must be that weekday inside a term (checked below).
+      const openTraining = trial ? null : CUGC_OPEN_TRAINING.find((o) => o.programSlug === programSlug) ?? null;
+      const sessionLabel = trial ? trial.label : openTraining ? openTraining.label : "";
       const sessionDate = trial ? trial.date : String(req.body.sessionDate || "").trim();
       const childName = String(req.body.childName || "").trim().slice(0, 80);
       const parentName = String(req.body.parentName || "").trim().slice(0, 80);
@@ -26621,8 +26626,18 @@ export async function registerRoutes(
       if (dobError) return res.status(400).json({ message: dobError });
       const childAge = ageFromDob(childDob, nzTodayIso());
 
-      const program = trial ? { slug: trial.slug, title: trial.title } : CUGC_PROGRAMS.find((p) => p.slug === programSlug);
-      if (!program || program.slug === "competitive") return res.status(400).json({ message: "That program isn't available for free sessions." });
+      const program = trial
+        ? { slug: trial.slug, title: trial.title }
+        : openTraining ? { slug: openTraining.programSlug, title: `${openTraining.title} Open Training` } : null;
+      if (!program) return res.status(400).json({ message: "That program isn't available for free sessions." });
+      if (openTraining && /^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
+        const dow = new Date(`${sessionDate}T00:00:00Z`).getUTCDay();
+        const inTerm = CUGC_TERMS.some((t) => sessionDate >= t.start && sessionDate <= t.end
+          && (CUGC_CLASSES[openTraining.programSlug] ?? []).some((c) => c.id === openTraining.classId && classRunsInTerm(c, t.id)));
+        if (dow !== openTraining.weekday || !inTerm) {
+          return res.status(400).json({ message: "Open training runs on Sundays during term — please pick one of the listed dates." });
+        }
+      }
       if (!childName || !parentName || !/.+@.+\..+/.test(email)) {
         return res.status(400).json({ message: "Please add your gymnast's name, your name and a valid email." });
       }

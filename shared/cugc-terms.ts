@@ -53,7 +53,12 @@ export type CugcTerm = {
 // have shown a parent Term 4's times for a Term 3 class.
 export const CUGC_TERMS: CugcTerm[] = [
   { id: "t3-2026", name: "Term 3 2026", start: "2026-07-20", end: "2026-09-25", weeks: 10, enrolmentOpen: false },
-  { id: "t4-2026", name: "Term 4 2026", start: "2026-10-12", end: "2026-12-18", weeks: 10, enrolmentOpen: true },
+  { id: "t4-2026", name: "Term 4 2026", start: "2026-10-12", end: "2026-12-18", weeks: 10, enrolmentOpen: false },
+  // Term 1 2027 opened 2026-12-14 (Daniel). Term 4 closed the same day, four
+  // days from its end: Term 1 has a new timetable (Mon/Wed/Sat/Sun) and an
+  // all-access pass, and the site shows one timetable. Dates: the club's
+  // Monday 1 Feb inside the Ministry's 28 Jan–3 Feb window, to Fri 9 Apr.
+  { id: "t1-2027", name: "Term 1 2027", start: "2027-02-01", end: "2027-04-09", weeks: 10, enrolmentOpen: true },
 ];
 
 export type CugcTermStatus = "upcoming" | "active" | "ended";
