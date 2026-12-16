@@ -31,6 +31,22 @@ export type OfficePaymentMethod = (typeof OFFICE_PAYMENT_METHODS)[number]["value
  */
 export const ONLINE_PAYMENT_METHOD = "online_card";
 
+/**
+ * A place given free of charge at the counter (Zach, 2026-12-16: the Queenstown
+ * camp place for a host club president's son). NOT a tender: no money moved, so
+ * it is never offered where a ticket or sale is paid for and never counted in
+ * the cash-up. The server sets the total to $0, requires a reason, and confirms
+ * the registration so the child is on the roll and the shirt list.
+ */
+export const NO_CHARGE_METHOD = "no_charge";
+
+/** null = fine; otherwise what to tell the person at the counter. */
+export function noChargeReasonError(reason: unknown): string | null {
+  const t = String(reason ?? "").trim();
+  if (t.length < 3) return "Say why there is no charge. It goes on the registration.";
+  return null;
+}
+
 const OFFICE_VALUES: readonly string[] = OFFICE_PAYMENT_METHODS.map((m) => m.value);
 
 export function isOfficePaymentMethod(value: unknown): value is OfficePaymentMethod {
@@ -44,6 +60,7 @@ export function isOfficePaymentMethod(value: unknown): value is OfficePaymentMet
  */
 export function paymentMethodLabel(value: unknown): string | null {
   if (value === ONLINE_PAYMENT_METHOD) return "Online (card)";
+  if (value === NO_CHARGE_METHOD) return "No charge";
   const match = OFFICE_PAYMENT_METHODS.find((m) => m.value === value);
   return match ? match.label : null;
 }

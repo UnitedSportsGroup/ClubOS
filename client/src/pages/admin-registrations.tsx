@@ -1202,7 +1202,7 @@ export default function AdminRegistrations() {
                       </p>
                     </div>
                     <div className="flex items-center gap-3">
-                      {isOfficePaymentMethod(reg.paymentMethod) && (
+                      {(isOfficePaymentMethod(reg.paymentMethod) || reg.paymentMethod === "no_charge") && (
                         <span
                           className="hidden sm:inline-flex items-center gap-1 text-[9.5px] px-1.5 py-0.5 rounded-md border border-emerald-500/15 bg-emerald-500/[0.07] text-emerald-300/70 whitespace-nowrap"
                           data-testid={`badge-reg-payment-${reg.id}`}

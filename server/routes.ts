@@ -126,7 +126,7 @@ import {
   nzfIdentityGap,
   validateIdentityDeferral,
 } from "@shared/nzf-identity";
-import { isOfficePaymentMethod } from "@shared/payments";
+import { isOfficePaymentMethod, NO_CHARGE_METHOD, noChargeReasonError } from "@shared/payments";
 import { renderForRecipient, applyMergeTagsText, visibleTextLength } from "./mailer-render";
 import { resolveMailerAudience, lookupMailerRecipient, mailerAudienceCatalogue, cleanMailerEmail, type MailerAudience, type MailerRecipient } from "./mailer-audience";
 import type { GroupCatalogue, GroupOption, GroupChoice } from "@shared/mailer-audiences";
@@ -5898,8 +5898,20 @@ export async function registerRoutes(
         return res.status(400).json({ message: "That registration group id isn't a usable value." });
       }
 
+      // No charge: a place given free. No money moves, so the total is set to $0
+      // below, a reason is required, and the registration is confirmed.
+      const noCharge = payment.method === NO_CHARGE_METHOD;
+      const noChargeReason = noCharge ? String(payment.reference ?? "").trim().slice(0, 200) : "";
+      if (noCharge) {
+        if (!isPaid) return res.status(400).json({ message: "A no-charge registration is saved as confirmed, not as unpaid." });
+        const problem = noChargeReasonError(noChargeReason);
+        if (problem) return res.status(400).json({ message: problem });
+      }
+
       let paymentMethod: string | null = null;
-      if (isPaid) {
+      if (noCharge) {
+        paymentMethod = NO_CHARGE_METHOD;
+      } else if (isPaid) {
         if (!isOfficePaymentMethod(payment.method)) {
           return res.status(400).json({ message: "Record how they paid — EFTPOS, cash, bank transfer or other." });
         }
@@ -5943,12 +5955,22 @@ export async function registerRoutes(
       // unpaid-is-not-registered rule until the money lands.
       const posSaleIdRaw = Number(body.posSaleId);
       const posLink: Record<string, unknown> = Number.isFinite(posSaleIdRaw) && posSaleIdRaw > 0 ? { posSaleId: posSaleIdRaw } : {};
+      if (Object.keys(posLink).length && noCharge) {
+        return res.status(400).json({ message: "A no-charge registration is not rung up at the register." });
+      }
       if (Object.keys(posLink).length && isPaid) {
         return res.status(400).json({ message: "A registration started from the register is paid AT the register — leave it unpaid here." });
       }
 
       const paymentFieldsFor = (totalCents: number) => {
         const requested = Number(payment.amountPaidCents);
+        if (noCharge) {
+          // totalCents is 0 here: both branches zero it before calling.
+          return {
+            fullyPaid: totalCents === 0,
+            fields: { amountPaid: "0.00", paymentMethod, paymentReference: noChargeReason, servedByUserId, paidAt: new Date() },
+          };
+        }
         const paidCents = isPaid
           ? Number.isFinite(requested) && requested >= 0
             ? Math.min(Math.round(requested), totalCents)
@@ -6113,6 +6135,12 @@ export async function registerRoutes(
           priceDiscount = cols.discountCents;
           priceTotal = cols.totalCents;
           priceNote = agreedPriceNote(quote.totalCents, want, reason);
+        }
+        if (noCharge) {
+          priceSubtotal = quote.subtotalCents;
+          priceDiscount = quote.subtotalCents;
+          priceTotal = 0;
+          priceNote = `No charge (was $${(quote.totalCents / 100).toFixed(2)}): ${noChargeReason}`;
         }
 
         const seasonYear: number = program.seasonYear ?? Number(nzTodayIso().slice(0, 4));
@@ -6343,7 +6371,7 @@ export async function registerRoutes(
             `Office registration: ${playerFirst} ${playerLast} → ${program.name} (${option.name}), ` +
             // 🔴 The AGREED total, not the quote. An audit line that reports a
             // figure nobody was charged is worse than no audit line.
-            `${(priceTotal / 100).toFixed(2)} NZD, ${isPaid ? `paid by ${paymentMethod}` : "unpaid"}` +
+            `${(priceTotal / 100).toFixed(2)} NZD, ${noCharge ? "no charge" : isPaid ? `paid by ${paymentMethod}` : "unpaid"}` +
             (priceNote ? ` (${priceNote})` : "") +
             (servedByUserId ? `, served by user ${servedByUserId}` : ""),
         });
@@ -6381,6 +6409,18 @@ export async function registerRoutes(
         return res.status(400).json({ message: "parent, children, and items are required" });
       }
 
+      // A camp that hands every child a shirt needs each child's size here too,
+      // or the child never reaches the shirt order the print shop works from.
+      // Checked before anything is written. Same decider as the public checkout.
+      const officeShirt = campShirtSize(campPageContentOf((camp as any).pageContentJson));
+      for (const c of Array.isArray(childrenData) ? childrenData : []) {
+        const given = String(c?.shirtSize ?? "").trim();
+        if (officeShirt.ask || given) {
+          const err = shirtSizeError(given);
+          if (err) return res.status(400).json({ code: "shirt_size_required", message: err });
+        }
+      }
+
       let parentContact = parent.email ? await storage.findContactByEmail(parent.email) : null;
       if (!parentContact) {
         parentContact = await storage.createContact({
@@ -6411,6 +6451,9 @@ export async function registerRoutes(
           dateOfBirth: childData.dateOfBirth || null,
           gender: childData.gender || null,
         });
+        if (String(childData.shirtSize ?? "").trim()) {
+          await db.execute(sql`UPDATE children SET shirt_size = ${String(childData.shirtSize).trim()}, kit_sizes_updated_at = now() WHERE id = ${child.id}`);
+        }
         if (childData.allergies || childData.epiPen || childData.medicalNotes) {
           await storage.upsertChildMedical(child.id, {
             allergies: childData.allergies || null,
@@ -6481,6 +6524,11 @@ export async function registerRoutes(
         totalCents = cols.totalCents;
         campPriceNote = agreedPriceNote(quotedCents, want, reason);
       }
+      if (noCharge) {
+        campPriceNote = `No charge (was $${(totalCents / 100).toFixed(2)}): ${noChargeReason}`;
+        discountCents = subtotalCents;
+        totalCents = 0;
+      }
 
       const { fullyPaid, fields } = paymentFieldsFor(totalCents);
 
@@ -6533,7 +6581,7 @@ export async function registerRoutes(
         entityId: registration.id,
         details:
           `Office registration: ${camp.name}, ${(totalCents / 100).toFixed(2)} NZD, ` +
-          `${isPaid ? `paid by ${paymentMethod}` : "unpaid"}` +
+          `${noCharge ? "no charge" : isPaid ? `paid by ${paymentMethod}` : "unpaid"}` +
           (campPriceNote ? ` (${campPriceNote})` : "") +
           (servedByUserId ? `, served by user ${servedByUserId}` : ""),
       });

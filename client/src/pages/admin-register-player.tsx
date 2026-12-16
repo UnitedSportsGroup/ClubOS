@@ -11,7 +11,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { HdyhauField, useHdyhauRequired, hdyhauPayload, hdyhauError, EMPTY_HDYHAU, type HdyhauAnswer } from "@/components/hdyhau-field";
 import { hdyhauLabel } from "@shared/hdyhau";
 import { Badge } from "@/components/ui/badge";
-import { OFFICE_PAYMENT_METHODS } from "@shared/payments";
+import { OFFICE_PAYMENT_METHODS, NO_CHARGE_METHOD, noChargeReasonError } from "@shared/payments";
+import { campShirtSize, CAMP_SHIRT_SIZES, shirtSizeLabel, campPageContentOf } from "@shared/camp-shirt-size";
 import { agreedPriceError } from "@shared/office-price";
 import { GENDERS } from "@shared/academy";
 import { NZF_COUNTRIES, NZF_ETHNICITY_GROUPS } from "@shared/nzf-vocabulary";
@@ -36,6 +37,8 @@ interface ChildData {
   allergies: string;
   epiPen: boolean;
   medicalNotes: string;
+  /** Asked when the camp hands every child a shirt. */
+  shirtSize?: string;
 }
 
 interface BookingItem {
@@ -383,6 +386,9 @@ export function RegisterPlayerModal({
 
   // ── Payment (both shapes) ─────────────────────────────────────────────────
   const [isPaid, setIsPaid] = useState(true);
+  // A place given free: confirmed at $0 with a reason, no money recorded.
+  const [noCharge, setNoCharge] = useState(false);
+  const [noChargeReason, setNoChargeReason] = useState("");
   useEffect(() => { if (open && fromRegister) setIsPaid(false); }, [open, fromRegister]);
   const [method, setMethod] = useState<string>("eftpos");
   const [amountDollars, setAmountDollars] = useState("");
@@ -466,6 +472,8 @@ export function RegisterPlayerModal({
   const pricing = campData?.pricing || [];
   const dates = campData?.dates || [];
   const validChildren = children.filter((c) => c.firstName.trim());
+  const shirtAsk = shape === "camp" && campShirtSize(campPageContentOf(campData?.camp?.pageContentJson)).ask;
+  const shirtsMissing = shirtAsk && validChildren.some((c) => !c.shirtSize);
 
   const campTotals = useMemo(() => {
     let subtotal = 0;
@@ -513,7 +521,8 @@ export function RegisterPlayerModal({
   // What they actually owe. An override that cannot be applied NEVER falls back
   // silently — `missingForStep` blocks the submit and names the problem.
   const priceApplies = agreedCents != null && !priceProblem;
-  const totalCents = priceApplies ? agreedCents! : listTotalCents;
+  const free = noCharge && !fromRegister;
+  const totalCents = free ? 0 : priceApplies ? agreedCents! : listTotalCents;
 
   // Keep the amount box in step with the price until the user edits it — a
   // part-payment is deliberate, never a stale number left behind by a change
@@ -528,10 +537,10 @@ export function RegisterPlayerModal({
   const registerMutation = useMutation({
     mutationFn: async () => {
       const payment = {
-        isPaid: fromRegister ? false : isPaid,
-        method: !fromRegister && isPaid ? method : null,
-        reference: reference.trim() || null,
-        amountPaidCents: !fromRegister && isPaid ? paidCents : 0,
+        isPaid: fromRegister ? false : free ? true : isPaid,
+        method: free ? NO_CHARGE_METHOD : !fromRegister && isPaid ? method : null,
+        reference: free ? noChargeReason.trim() : reference.trim() || null,
+        amountPaidCents: !fromRegister && isPaid && !free ? paidCents : 0,
       };
       const posLink = fromRegister ? { posSaleId } : {};
 
@@ -581,8 +590,8 @@ export function RegisterPlayerModal({
           notes: notes.trim() || null,
           // Only sent when it is a real, reasoned reduction — the server
           // re-validates both, so a half-typed box can never undercharge.
-          priceOverrideCents: priceApplies ? agreedCents : undefined,
-          priceOverrideReason: priceApplies ? priceReason.trim() : undefined,
+          priceOverrideCents: priceApplies && !free ? agreedCents : undefined,
+          priceOverrideReason: priceApplies && !free ? priceReason.trim() : undefined,
           payment,
           servedByUserId: servedById,
           ...hdyhauPayload(hdyhau),
@@ -610,8 +619,8 @@ export function RegisterPlayerModal({
         // so a discounted walk-up was written at full price and the money taken
         // read as a short payment — leaving the family `pending` and therefore
         // invisible under the unpaid-is-not-registered rule.
-        priceOverrideCents: priceApplies ? agreedCents : undefined,
-        priceOverrideReason: priceApplies ? priceReason.trim() : undefined,
+        priceOverrideCents: priceApplies && !free ? agreedCents : undefined,
+        priceOverrideReason: priceApplies && !free ? priceReason.trim() : undefined,
         payment,
         servedByUserId: servedById,
         ...hdyhauPayload(hdyhau),
@@ -627,7 +636,7 @@ export function RegisterPlayerModal({
       queryClient.invalidateQueries({ queryKey: ["/api/admin/camps/registration-counts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/academy/registration-counts"] });
 
-      const paidLabel = isPaid
+      const paidLabel = free ? "No charge" : isPaid
         ? `${OFFICE_PAYMENT_METHODS.find((m) => m.value === method)?.label ?? "Paid"} ${formatCurrency(paidCents, { fromCents: true })}`
         : "Not paid";
       toast({
@@ -893,7 +902,7 @@ export function RegisterPlayerModal({
     setDeferIdentity(false); setDeferReason(""); setDeferNote("");
     setAllergies(""); setMedicalNotes(""); setRelationship("parent");
     setPolicyAccepted(false); setAckAgeWarning(false);
-    setIsPaid(true); setMethod("eftpos"); setAmountDollars(""); setAmountTouched(false);
+    setIsPaid(true); setMethod("eftpos"); setAmountDollars(""); setAmountTouched(false); setNoCharge(false); setNoChargeReason("");
     setReference(""); setNotes("");
     setServedById(me?.id ?? null);
   };
@@ -1028,9 +1037,11 @@ export function RegisterPlayerModal({
       // 🔴 A typed price that cannot be applied is NEVER ignored. This is the
       // exact failure Olga hit: she entered $135, Apply accepted it, and the
       // registration was written at $30 with nothing said.
-      if (agreedCents != null && priceProblem) out.push(priceProblem);
+      if (!free && agreedCents != null && priceProblem) out.push(priceProblem);
       { const h = hdyhauError(hdyhauRequired, hdyhau); if (h) out.push("how they heard about us"); }
-      if (isPaid) {
+      if (free) {
+        if (noChargeReasonError(noChargeReason)) out.push("why there is no charge");
+      } else if (isPaid) {
         need(!!method, "how they paid");
         need(paidCents > 0, "the amount taken");
       }
@@ -1051,12 +1062,13 @@ export function RegisterPlayerModal({
       return basics && nzfStepOk;
     }
     if (stepName === "Parent") return !!(parentFirst.trim() && parentLast.trim() && parentPhone.trim());
-    if (stepName === "Children") return validChildren.length > 0;
+    if (stepName === "Children") return validChildren.length > 0 && !shirtsMissing;
     if (stepName === "Sessions") return items.length > 0;
     if (stepName === "Payment") {
       // A price that cannot be applied blocks the save whether or not money
       // changed hands — the number on the registration has to be the number
       // the person at the counter meant.
+      if (free) return !hdyhauError(hdyhauRequired, hdyhau) && !noChargeReasonError(noChargeReason);
       if (agreedCents != null && priceProblem) return false;
       if (hdyhauError(hdyhauRequired, hdyhau)) return false;
       if (!isPaid) return true;
@@ -1668,6 +1680,19 @@ export function RegisterPlayerModal({
                       />
                     </Field>
                     <Field label="Allergies"><Input value={c.allergies} onChange={(e) => updateChild(idx, "allergies", e.target.value)} className={FIELD} /></Field>
+                    {shirtAsk && (
+                      <Field label="Shirt size" required hint="Goes on the camp shirt order for the print shop.">
+                        <select
+                          value={c.shirtSize ?? ""}
+                          onChange={(e) => updateChild(idx, "shirtSize", e.target.value)}
+                          className={`${FIELD} h-9 w-full rounded-md border px-2 text-[13px]`}
+                          data-testid={`select-child-shirt-${idx}`}
+                        >
+                          <option value="">Choose a size</option>
+                          {CAMP_SHIRT_SIZES.map((sz) => <option key={sz} value={sz}>{shirtSizeLabel(sz)}</option>)}
+                        </select>
+                      </Field>
+                    )}
                   </div>
                   <label className="flex items-center gap-2 text-[12px] text-white/60">
                     <input type="checkbox" checked={c.epiPen} onChange={(e) => updateChild(idx, "epiPen", e.target.checked)} className="accent-blue-500" />
@@ -1838,18 +1863,27 @@ export function RegisterPlayerModal({
               )}
               <div className={`flex gap-2 ${fromRegister ? "hidden" : ""}`}>
                 <button
-                  onClick={() => setIsPaid(true)}
-                  className={`flex-1 px-3 py-2.5 rounded-lg border text-[12px] transition-colors ${isPaid ? "bg-emerald-500/10 border-emerald-500/30 text-white/85" : "bg-background border-input text-foreground"}`}
+                  onClick={() => { setIsPaid(true); setNoCharge(false); }}
+                  className={`flex-1 px-3 py-2.5 rounded-lg border text-[12px] transition-colors ${isPaid && !noCharge ? "bg-emerald-500/10 border-emerald-500/30 text-white/85" : "bg-background border-input text-foreground"}`}
                   data-testid="button-paid-yes"
                 >Paid now</button>
                 <button
-                  onClick={() => setIsPaid(false)}
-                  className={`flex-1 px-3 py-2.5 rounded-lg border text-[12px] transition-colors ${!isPaid ? "bg-amber-500/10 border-amber-500/30 text-white/85" : "bg-background border-input text-foreground"}`}
+                  onClick={() => { setIsPaid(false); setNoCharge(false); }}
+                  className={`flex-1 px-3 py-2.5 rounded-lg border text-[12px] transition-colors ${!isPaid && !noCharge ? "bg-amber-500/10 border-amber-500/30 text-white/85" : "bg-background border-input text-foreground"}`}
                   data-testid="button-paid-no"
                 >Not paid yet</button>
+                <button
+                  onClick={() => { setNoCharge(true); setIsPaid(true); }}
+                  className={`flex-1 px-3 py-2.5 rounded-lg border text-[12px] transition-colors ${noCharge ? "bg-blue-500/10 border-blue-500/30 text-white/85" : "bg-background border-input text-foreground"}`}
+                  data-testid="button-no-charge"
+                >No charge</button>
               </div>
 
-              {isPaid ? (
+              {free ? (
+                <Field label="Why is there no charge?" required hint="Saved on the registration. The place is confirmed at $0.00 and no payment is recorded.">
+                  <Input value={noChargeReason} onChange={(e) => setNoChargeReason(e.target.value)} className={FIELD} data-testid="input-no-charge-reason" />
+                </Field>
+              ) : isPaid ? (
                 <>
                   <Field label="How did they pay?" required>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1987,15 +2021,16 @@ export function RegisterPlayerModal({
                   <Row label="Total" value={formatCurrency(totalCents, { fromCents: true })} strong />
                   <Row
                     label="Payment"
-                    value={isPaid
+                    value={free ? "No charge" : isPaid
                       ? `${OFFICE_PAYMENT_METHODS.find((m) => m.value === method)?.label} — ${formatCurrency(paidCents, { fromCents: true })}`
                       : "Not paid yet"}
                   />
-                  {reference && <Row label="Reference" value={reference} />}
+                  {free && <Row label="Reason" value={noChargeReason} />}
+                  {!free && reference && <Row label="Reference" value={reference} />}
                   <Row label="Served by" value={staffName(servedById)} />
                   <Row
                     label="Status"
-                    value={isPaid && paidCents >= totalCents && totalCents > 0 ? "Confirmed" : "Pending"}
+                    value={free || (isPaid && paidCents >= totalCents && totalCents > 0) ? "Confirmed" : "Pending"}
                   />
                 </div>
               </div>
@@ -2065,7 +2100,7 @@ export function RegisterPlayerModal({
             <Button
               size="sm"
               onClick={() => registerMutation.mutate()}
-              disabled={registerMutation.isPending || totalCents <= 0}
+              disabled={registerMutation.isPending || (totalCents <= 0 && !free)}
               className="bg-blue-600 hover:bg-blue-700 text-white"
               data-testid="button-submit-registration"
             >
