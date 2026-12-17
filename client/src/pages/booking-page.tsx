@@ -1,4 +1,5 @@
 import { useState, useEffect, Fragment } from "react";
+import { landingTag } from "@/lib/camp-brand";
 import { campSessions, parsePageContent } from "@/lib/camp-sessions";
 import { campShirtSize, CAMP_SHIRT_SIZES, shirtSizeLabel } from "@shared/camp-shirt-size";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -285,7 +286,6 @@ export default function BookingPage() {
 
   const bookMutation = useMutation({
     mutationFn: async () => {
-      const urlParams = new URLSearchParams(window.location.search);
       const res = await apiRequest("POST", "/api/public/book", {
         campSlug: slug,
         parent: { firstName: parentFirst, lastName: parentLast, email: parentEmail, phone: parentPhone },
@@ -302,10 +302,10 @@ export default function BookingPage() {
         })(),
         discountCode: appliedPromo?.code || null,
         ...hdyhauPayload(hdyhau),
-        utmSource: urlParams.get("utm_source"),
-        utmMedium: urlParams.get("utm_medium"),
-        utmCampaign: urlParams.get("utm_campaign"),
-        fbclid: urlParams.get("fbclid"),
+        utmSource: landingTag("utm_source"),
+        utmMedium: landingTag("utm_medium"),
+        utmCampaign: landingTag("utm_campaign"),
+        fbclid: landingTag("fbclid"),
         fbp: getFbp(),
         fbc: getFbc(),
         userAgent: navigator.userAgent,

@@ -1,6 +1,9 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
+import { rememberLandingTags } from "./lib/camp-brand";
+
+rememberLandingTags();
 
 /* Pages load as separate files (App.tsx). A deploy replaces every one of them
    with new names, and staff keep ClubOS open all day across several deploys —

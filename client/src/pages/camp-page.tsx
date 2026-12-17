@@ -532,7 +532,7 @@ export default function CampPage() {
             ) : null}
 
             <div className="animate-[fadeInUp_1s_ease-out]">
-              <Link href={`/${slug}/${camp.scheduleType === "term" ? "class-book" : "book"}`}>
+              <Link href={`/${slug}/${camp.scheduleType === "term" ? "class-book" : "book"}${typeof window !== "undefined" ? window.location.search : ""}`}>
                 <button
                   onClick={handleBookClick}
                   className="group relative inline-flex items-center gap-2 px-10 py-3.5 text-[15px] font-bold rounded-full transition-all duration-300 hover:scale-[1.03] active:scale-[0.98] cursor-pointer"
@@ -896,7 +896,7 @@ export default function CampPage() {
       {Array.isArray(camp.customBlocksJson) && camp.customBlocksJson.length > 0 && (
         <>
           {camp.customBlocksJson.map((block: any) => (
-            <PublicBlock key={block.id} block={block} primaryButtonHref={`/${slug}/${camp.scheduleType === "term" ? "class-book" : "book"}`} />
+            <PublicBlock key={block.id} block={block} primaryButtonHref={`/${slug}/${camp.scheduleType === "term" ? "class-book" : "book"}${typeof window !== "undefined" ? window.location.search : ""}`} />
           ))}
         </>
       )}

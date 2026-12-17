@@ -78,3 +78,26 @@ export function campBookHref(slug: string): string {
   const qs = typeof window !== "undefined" ? window.location.search : "";
   return `/${slug}/book${qs}`;
 }
+
+/**
+ * The ad's tags from the address a person LANDED on, remembered for the visit.
+ * A button that drops the query string (the CUFC hero "Book now" did, Nov–Dec
+ * 2026: 7 of 151 camp bookings carried a campaign) must not lose them, so the
+ * checkout reads the URL first and falls back to these. Called once at startup.
+ */
+const LANDING_TAG_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "fbclid"] as const;
+export function rememberLandingTags(): void {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    if (!LANDING_TAG_KEYS.some((k) => q.get(k))) return;
+    for (const k of LANDING_TAG_KEYS) {
+      const v = q.get(k);
+      if (v) sessionStorage.setItem(`usg_land_${k}`, v); else sessionStorage.removeItem(`usg_land_${k}`);
+    }
+  } catch { /* storage blocked */ }
+}
+export function landingTag(k: (typeof LANDING_TAG_KEYS)[number]): string | null {
+  try {
+    return new URLSearchParams(window.location.search).get(k) || sessionStorage.getItem(`usg_land_${k}`);
+  } catch { return null; }
+}
