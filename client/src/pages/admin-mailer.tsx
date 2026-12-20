@@ -881,7 +881,7 @@ export default function AdminMailer() {
               {[
                 { key: "custom", label: "Custom List", desc: "Only the people you add" },
                 usesGroups
-                  ? { key: "group", label: "By Programme", desc: wsSlug === "christchurch-international-cup" ? "An event, who in it, an age group or an edition" : wsSlug === "mini-football-leagues" ? "Captains or players, by term and league — or the schools list" : "Confirmed families or free trialists, by term and programme" }
+                  ? { key: "group", label: "By Programme", desc: wsSlug === "christchurch-international-cup" ? "An event, who in it, an age group or an edition" : wsSlug === "mini-football-leagues" ? "Captains or players, by term and league — or the schools list" : "Confirmed families or free trialists by term and programme — or holiday camp families by camp, day and session" }
                   : { key: "programme", label: "By Programme", desc: "A programme, an age group or a camp — e.g. all U4–U8, all Pre-Academy, just U9" },
                 { key: "all", label: "All Contacts", desc: `Everyone on ${wsOrg?.name ?? "this workspace"}'s list` },
               ].map(seg => (

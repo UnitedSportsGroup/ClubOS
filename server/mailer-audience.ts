@@ -38,6 +38,7 @@ import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "./db";
 import {
+  campDates,
   children,
   contactRelationships,
   contacts,
@@ -151,7 +152,10 @@ type Scope =
   /** orgId set → only registrations in THAT workspace's programmes. */
   | { kind: "all"; orgId?: number }
   | { kind: "program"; programId: number }
-  | { kind: "items"; programId: number; campDateId: number; productType: string | null }
+  /** A camp's booked days. campDateId null = any day of the camp;
+   *  productTypes null = any session. Several types at once is how "there in
+   *  the morning" reads: a MORNING booking or a FULL_DAY one. */
+  | { kind: "items"; programId: number; campDateId: number | null; productTypes: string[] | null }
   /** "programme" (Zach, 27 Oct 2026: "send to the 4-8s", "all pre academy",
    *  "all u9"): any number of programmes / age groups / camp editions at once,
    *  within the chosen terms (null = any time; camps ignore it — a camp
@@ -174,13 +178,23 @@ function scopeOf(segmentType: string, cfg: any): Scope {
   if (segmentType === "camp" && programId) return { kind: "program", programId };
   const campDateId = Number(cfg?.campDateId);
   if (segmentType === "day" && programId && campDateId) {
-    return { kind: "items", programId, campDateId, productType: null };
+    return { kind: "items", programId, campDateId, productTypes: null };
   }
-  if (segmentType === "session" && programId && campDateId && cfg?.sessionType) {
-    return { kind: "items", programId, campDateId, productType: String(cfg.sessionType).toUpperCase() };
+  // A session pick: one type (`sessionType`, the old shape) or several
+  // (`sessionTypes`), on one day or — with no day — across the whole camp.
+  const types: string[] = Array.from(new Set(
+    (Array.isArray(cfg?.sessionTypes) ? cfg.sessionTypes : cfg?.sessionType ? [cfg.sessionType] : [])
+      .map((t: unknown) => String(t).toUpperCase())
+      .filter((t: string) => CAMP_SESSION_TYPES.includes(t)),
+  ));
+  if (segmentType === "session" && programId && types.length) {
+    return { kind: "items", programId, campDateId: campDateId || null, productTypes: types };
   }
   return { kind: "none" };
 }
+
+/** What a camp day can be booked as. */
+const CAMP_SESSION_TYPES = ["MORNING", "AFTERNOON", "FULL_DAY"];
 
 type Acc = MailerRecipient & {
   /** 2 = the registration's own guardian · 1 = a non-player registrant ·
@@ -261,8 +275,13 @@ async function foldRegistrations(
   const itemFilter =
     scope.kind === "items"
       ? and(
-          eq(registrationItems.campDateId, scope.campDateId),
-          scope.productType ? eq(registrationItems.productType, scope.productType) : undefined,
+          scope.campDateId
+            ? eq(registrationItems.campDateId, scope.campDateId)
+            : inArray(
+                registrationItems.campDateId,
+                db.select({ id: campDates.id }).from(campDates).where(eq(campDates.campId, scope.programId)),
+              ),
+          scope.productTypes ? inArray(registrationItems.productType, scope.productTypes) : undefined,
         )
       : undefined;
 
