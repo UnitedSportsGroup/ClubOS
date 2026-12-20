@@ -4237,6 +4237,20 @@ export async function registerRoutes(
       const sessionType = req.query.sessionType as string;
       if (!campDateId || !sessionType) return res.status(400).json({ message: "campDateId and sessionType required" });
       const roll = await storage.getSessionRoll(campId, campDateId, sessionType);
+      // Shirt size beside each child (Zach, 18 Dec 2026: handing camp kit out at
+      // sign-in). Read from the child's own record, the same value the camp
+      // shirt order uses. Blank stays blank: no size on file is not a size.
+      const rollChildIds = roll.map((r: any) => r.child?.id).filter((n: any) => Number.isInteger(n));
+      if (rollChildIds.length) {
+        try {
+          const sized: any = await db.execute(sql`SELECT id, shirt_size FROM children WHERE id IN (${sql.join(rollChildIds.map((n: number) => sql`${n}`), sql`, `)})`);
+          const sizeRows: any[] = Array.isArray(sized) ? sized : (sized?.rows ?? []);
+          const byChild = new Map<number, string | null>(sizeRows.map((r: any) => [Number(r.id), r.shirt_size ?? null]));
+          for (const r of roll as any[]) if (r.child) r.child.shirtSize = byChild.get(r.child.id) ?? null;
+        } catch (e) {
+          console.error("session-roll shirt sizes failed", (e as any)?.message);
+        }
+      }
       res.json(roll);
     } catch (error: any) {
       res.status(500).json({ message: error.message });

@@ -7,14 +7,21 @@ import { useToast } from "@/hooks/use-toast";
 import { useRoute, Link } from "wouter";
 import { useProgramRoute } from "@/lib/program-path";
 import { SessionCoachesCard } from "@/components/session-coaches";
+import { shirtSizeLabel } from "@shared/camp-shirt-size";
 import { ArrowLeft, UserCheck, UserX, AlertTriangle, Clock, Users, Phone, Mail, User, X, Search, Info, UserPlus } from "lucide-react";
 
 type RollPlayer = {
-  child: { id: number; firstName: string; lastName: string; dateOfBirth?: string | null; gender?: string | null; parentId: number; medical?: { allergies?: string | null; epiPen?: boolean; notes?: string | null } };
+  child: { id: number; firstName: string; lastName: string; dateOfBirth?: string | null; gender?: string | null; parentId: number; shirtSize?: string | null; medical?: { allergies?: string | null; epiPen?: boolean; notes?: string | null } };
   parent: { id: number; firstName: string; lastName: string; email?: string | null; phone?: string | null } | null;
   attendance?: { id: number; checkedInAt?: string | null; checkedOutAt?: string | null; note?: string | null; status?: string | null; markedAt?: string | null; guestKind?: string | null };
   productType: string;
 };
+
+/** Row chip: "Kids 10" / "Adult M". The full label (with cm) is on the profile. */
+function shortShirtSize(v: string): string {
+  const m = /^(\d+) \(\d+\)$/.exec(v);
+  return m ? `Kids ${m[1]}` : `Adult ${v}`;
+}
 
 function hasRealAllergies(allergies: string | null | undefined): boolean {
   if (!allergies) return false;
@@ -64,6 +71,9 @@ function PlayerProfileModal({ player, onClose }: { player: RollPlayer; onClose: 
           <div>
             <p className="text-[15px] font-semibold text-white/85">{player.child.firstName} {player.child.lastName}</p>
             <p className="text-[12px] text-white/35">{formatAge(player.child.dateOfBirth)} old</p>
+            {player.child.shirtSize && (
+              <p className="text-[12px] text-white/60 font-medium" data-testid="text-profile-shirt-size">Shirt size: {shirtSizeLabel(player.child.shirtSize)}</p>
+            )}
           </div>
         </div>
 
@@ -688,6 +698,15 @@ export default function AdminSessionRoll() {
                               <p className="text-[13px] font-medium text-white/80 truncate">{player.child.firstName} {player.child.lastName}</p>
                               {hasMedical && (
                                 <AlertTriangle className="w-3 h-3 text-amber-400/60 flex-shrink-0" aria-label="Has medical info" />
+                              )}
+                              {player.child.shirtSize && (
+                                <span
+                                  className="flex-shrink-0 whitespace-nowrap text-[11px] font-semibold px-1.5 py-0.5 rounded border text-blue-300/90 border-blue-500/25 bg-blue-500/10"
+                                  title="Shirt size"
+                                  data-testid={`badge-shirt-size-${player.child.id}`}
+                                >
+                                  {shortShirtSize(player.child.shirtSize)}
+                                </span>
                               )}
                             </div>
                             {/* A walk-up shows WHY they're not registered where
