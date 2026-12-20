@@ -129,7 +129,7 @@ import {
 import { isOfficePaymentMethod, NO_CHARGE_METHOD, noChargeReasonError } from "@shared/payments";
 import { renderForRecipient, applyMergeTagsText, visibleTextLength } from "./mailer-render";
 import { resolveMailerAudience, lookupMailerRecipient, mailerAudienceCatalogue, cleanMailerEmail, type MailerAudience, type MailerRecipient } from "./mailer-audience";
-import type { GroupCatalogue, GroupOption, GroupChoice } from "@shared/mailer-audiences";
+import type { GroupCatalogue, GroupOption, GroupChoice, GroupRow } from "@shared/mailer-audiences";
 import { checkEmailDeliverability, checkManyDeliverability } from "./mailer-deliverability";
 import { bounceMap, bounceLabel, isDeadMailbox } from "./email-bounces";
 import { shapeAnalyticsEvent, shapeAnalyticsEvents, detectBot, CANONICAL_CHANNELS, normalizeHdyhauAnswer } from "@shared/attribution";
@@ -30212,6 +30212,46 @@ async function mailerGroupCatalogue(ws: MailerWs): Promise<GroupCatalogue> {
   if (ws.kind === "cugc") {
     const today = nzTodayIso();
     const def = (defaultTerm(today) ?? CUGC_TERMS[CUGC_TERMS.length - 1]).id;
+    // Holiday camps (Daniel, 20 Dec 2026: "send emails from mailer to holiday
+    // camps segments like by camp or by day or session"). A gym camp is an
+    // ordinary `programs` row with a camp_dates row per day, so the rows below
+    // only describe it — who a choice reaches is resolveMailerAudience, the
+    // same decider CUFC's camps use.
+    const campProgs = await db.select({ id: programsTable.id, name: programsTable.name })
+      .from(programsTable)
+      .where(and(eq(programsTable.organizationId, ws.orgId), or(isNull(programsTable.scheduleType), ne(programsTable.scheduleType, "term"))));
+    const campDayRows = campProgs.length
+      ? await db.select({ id: campDates.id, campId: campDates.campId, date: campDates.date }).from(campDates)
+          .where(inArray(campDates.campId, campProgs.map((p) => p.id))).orderBy(asc(campDates.date), asc(campDates.id))
+      : [];
+    const dayIso = (d: unknown) => String(d).slice(0, 10);
+    const camps = campProgs
+      .map((p) => { const days = campDayRows.filter((d) => d.campId === p.id); return { ...p, days, first: days[0] ? dayIso(days[0].date) : "", last: days.length ? dayIso(days[days.length - 1].date) : "" }; })
+      .filter((p) => p.days.length > 0)
+      .sort((a, b) => b.first.localeCompare(a.first));
+    // Open on the camp running now or coming next; else the one just finished.
+    const upcoming = camps.filter((c) => c.last >= today).sort((a, b) => a.first.localeCompare(b.first))[0];
+    const campInitial = String((upcoming ?? camps[0])?.id ?? "");
+    const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const dayLabel = (iso: string) => { const [y, m, d] = iso.split("-").map(Number); return `${WD[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d} ${MO[m - 1]}`; };
+    const campLabel = (c: (typeof camps)[number]) => {
+      const sameName = camps.filter((x) => x.name === c.name).length > 1;
+      return sameName ? `${c.name} · ${dayLabel(c.first).slice(4)} ${c.first.slice(0, 4)}` : c.name;
+    };
+    const campRows: GroupRow[] = camps.length ? [
+      { key: "camp", label: "Camp", initial: campInitial, showWhen: { key: "who", values: ["camp"] },
+        options: camps.map((c) => ({ value: String(c.id), label: campLabel(c) })) },
+      { key: "day", label: "Day", initial: "", parentRow: "camp", showWhen: { key: "who", values: ["camp"] }, options: [
+        { value: "", label: "Every day" },
+        ...camps.flatMap((c) => c.days.map((d) => ({ value: String(d.id), label: dayLabel(dayIso(d.date)), parent: String(c.id), hint: dayIso(d.date) === today ? "today" : undefined }))),
+      ] },
+      { key: "session", label: "Session", initial: "", showWhen: { key: "who", values: ["camp"] }, options: [
+        { value: "", label: "Any session" },
+        { value: "morning", label: "Morning" },
+        { value: "afternoon", label: "Afternoon" },
+        { value: "fullday", label: "Full day only" },
+      ] },
+    ] : [];
     return {
       kind: "groups",
       rows: [
@@ -30219,7 +30259,9 @@ async function mailerGroupCatalogue(ws: MailerWs): Promise<GroupCatalogue> {
           { value: "confirmed", label: "Confirmed families" },
           { value: "trial", label: "Free trialists" },
           { value: "newsletter", label: "Newsletter signups" },
+          ...(camps.length ? [{ value: "camp", label: "Holiday camp families" }] : []),
         ] },
+        ...campRows,
         { key: "term", label: "Term", initial: def, showWhen: { key: "who", values: ["confirmed", "trial"] }, options: [
           ...[...CUGC_TERMS].reverse().map((t) => {
             const st = termStatus(t, today);
@@ -30236,6 +30278,7 @@ async function mailerGroupCatalogue(ws: MailerWs): Promise<GroupCatalogue> {
         confirmed: "Confirmed = paid enrolments for that term. Unfinished checkouts are left out.",
         trial: "Free trialists = anyone who booked a free session with a class date in that term (cancelled bookings left out).",
         newsletter: "Everyone who signed up to the newsletter on cugc.co.nz.",
+        camp: "Paid camp bookings only. Morning and Afternoon include children booked for the full day. One email per family; it can name the children booked.",
       },
     };
   }
@@ -30321,6 +30364,19 @@ async function resolveWorkspaceGroupAudience(
   const str = (k: string) => String(c[k] ?? "");
   const num = (k: string) => { const n = parseInt(str(k)); return Number.isFinite(n) && n > 0 ? n : null; };
   let people: { name: string; email: string }[] = [];
+  if (ws.kind === "cugc" && segmentType === "group" && str("who") === "camp") {
+    // A camp booking is a `programs` registration, so the programmes decider
+    // answers — paid bookings only, another workspace's camp refused, and the
+    // children booked on that day/session ride along for {{player_first_name}}.
+    const campId = num("camp");
+    if (!campId) return toMailerAudience([], typed);
+    const campDateId = num("day");
+    const sessionTypes = str("session") === "morning" ? ["MORNING", "FULL_DAY"]
+      : str("session") === "afternoon" ? ["AFTERNOON", "FULL_DAY"]
+      : str("session") === "fullday" ? ["FULL_DAY"] : null;
+    return resolveMailerAudience(sessionTypes ? "session" : campDateId ? "day" : "camp",
+      { campId, campDateId, sessionTypes }, typed, { orgId: ws.orgId, includeUntied: false });
+  }
   if (ws.kind === "cugc") {
     if (segmentType === "all") people = await resolveCugcAudience(ws.orgId, { audience: "all" });
     else if (str("who") === "newsletter") people = await resolveCugcAudience(ws.orgId, { audience: "newsletter" });
