@@ -47,10 +47,17 @@ async function main() {
   console.log(`\nShirt sizes on the camp sign-in roll: ${BASE}\n`);
   await signIn();
   for (const slug of SLUGS) {
-    const camp: any = await (await fetch(`${BASE}/api/public/camps/${slug}`)).json();
-    const campId = camp.camp.id;
-    const date = camp.dates[0];
-    const productType = camp.pricing[0].productType;
+    // From the database, not the public page: a full camp is taken off sale
+    // (inactive) and its public page then answers 404.
+    const { rows: found } = await pool.query(
+      `SELECT p.id AS camp_id, cd.id AS date_id, cd.date::text AS date,
+              (SELECT ri.product_type FROM registration_items ri WHERE ri.camp_date_id = cd.id LIMIT 1) AS product_type
+         FROM programs p JOIN camp_dates cd ON cd.camp_id = p.id
+        WHERE p.slug = $1 ORDER BY cd.date LIMIT 1`, [slug]);
+    if (!found.length) { ok(`${slug}: camp day found`, false); continue; }
+    const campId = found[0].camp_id;
+    const date = { id: found[0].date_id, date: found[0].date };
+    const productType = found[0].product_type || "MORNING";
     const res = await fetch(`${BASE}/api/admin/camps/${campId}/session-roll?campDateId=${date.id}&sessionType=${productType}`, {
       headers: { cookie, "X-Workspace-Slug": WORKSPACE } });
     const roll: any[] = await res.json().catch(() => []);
