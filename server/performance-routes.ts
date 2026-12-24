@@ -427,10 +427,31 @@ async function buildBoard(v: { org: number; medical: boolean }, today: string) {
         history: days.map((d) => ({ date: d, weightPre: on(d, MEASURE_KEYS[0]), weightPost: on(d, MEASURE_KEYS[1]), ktwLeft: on(d, MEASURE_KEYS[2]), ktwRight: on(d, MEASURE_KEYS[3]) })),
       };
     };
-    const testsFor = (id: number): SquadTest[] => testRows.filter((t) => t.contact_id === id && Number(t.rn) === 1).map((t) => {
+    // VALD (and any other machine) test readings up to the day looked at: one value a day per metric
+    // (the best of that day), newest first. The latest is the reading, the rest are the player's own history.
+    const machineRows = ids.length ? await q(`
+      select contact_id, metric_key, observed_on, max(value) hi, min(value) lo
+      from perf_metric_values where organization_id = $1 and contact_id = any($2::int[]) and source = 'vald' and observed_on <= $3
+      group by contact_id, metric_key, observed_on order by observed_on desc`, [v.org, ids, today]) : [];
+    const machineTestsFor = (id: number): SquadTest[] => {
+      const by = new Map<string, any[]>();
+      for (const r of machineRows) if (r.contact_id === id) { const a = by.get(r.metric_key) ?? []; a.push(r); by.set(r.metric_key, a); }
+      return Array.from(by.entries()).map(([key, rows]) => {
+        const m = metricByKey(key); const hib = m?.higherIsBetter !== false;
+        const round = (x: number) => { const f = 10 ** (m?.decimals ?? 1); return Math.round(x * f) / f; };
+        const vals = rows.map((r) => Number(hib ? r.hi : r.lo));
+        const before = vals.slice(1);
+        return {
+          key, name: m?.label ?? key, unit: m?.unit ?? null, value: round(vals[0]), date: isoOf(rows[0].observed_on)!,
+          prev: before.length ? round(before[0]) : null, higherIsBetter: hib,
+          ownAvg: before.length ? round(before.reduce((a, b) => a + b, 0) / before.length) : null, earlier: before.length,
+        };
+      }).sort((a, b) => a.name.localeCompare(b.name));
+    };
+    const testsFor = (id: number): SquadTest[] => [...testRows.filter((t) => t.contact_id === id && Number(t.rn) === 1).map((t) => {
       const prev = testRows.find((x) => x.contact_id === id && x.test_id === t.test_id && Number(x.rn) === 2);
       return { name: t.name, unit: t.unit, value: Number(t.value), date: isoOf(t.tested_on)!, prev: prev ? Number(prev.value) : null, higherIsBetter: !!t.higher_is_better };
-    });
+    }), ...machineTestsFor(id)];
     const rpeToday = ids.length ? await q(`select contact_id, kind, rpe, minutes, date from perf_rpe where organization_id = $1 and contact_id = any($2::int[]) and date between $3 and $4`, [v.org, ids, addDays(today, -1), today]) : [];
 
     const out = players.map((p) => {
