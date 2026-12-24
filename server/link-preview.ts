@@ -126,6 +126,27 @@ async function resolve(host: string, path: string): Promise<Omit<LinkPreview, "u
     };
   }
 
+  // An agreement's open link (one link a whole group signs from) and the
+  // "thank you, pay here" page behind it. Named by the agreement, never a person.
+  if ((seg[0] === "agree" || seg[0] === "agreed") && seg[1] && /^[A-Za-z0-9_-]{20,64}$/.test(seg[1])) {
+    const a = seg[0] === "agree"
+      ? await one(`select t.name, t.content->>'docTitle' doc_title, t.organization_id from esign_templates t
+          where t.active and t.settings->'openLink'->>'token' = $1 and (t.settings->'openLink'->>'enabled') = 'true'`, [seg[1]])
+      : await one(`select t.name, t.content->>'docTitle' doc_title, t.organization_id from esign_signers s
+          join esign_documents d on d.id = s.document_id join esign_templates t on t.id = d.template_id where s.token = $1`, [seg[1]]);
+    if (!a) return { title: `Agreement · ${brand.name}`, description: "This link isn't open.", siteName: brand.name, image: abs(brand.logo), noindex: true };
+    const name = a.doc_title || a.name;
+    return {
+      title: seg[0] === "agree" ? name : `${name}: payment`,
+      description: seg[0] === "agree"
+        ? "Read the agreement, add the player's details and sign online. It takes a few minutes."
+        : "Your agreement is signed. Choose the full year up front or Term 1 only.",
+      siteName: orgName(a.organization_id),
+      image: abs(BRANDS[a.organization_id]?.logo ?? brand.logo),
+      noindex: true,
+    };
+  }
+
   // CIC 2027 packages: the two links a team manager sends out say whose team they are for.
   if ((seg[0] === "cic-join" || seg[0] === "cic-parents") && seg[1] && /^[a-f0-9]{32}$/.test(seg[1])) {
     const cic = "Christchurch International Cup";

@@ -1404,7 +1404,7 @@ export function RegisterPlayerModal({
                               plan === p ? "bg-blue-500/10 border-blue-500/30 text-white/85" : "bg-background border-input text-foreground"
                             }`}
                           >
-                            {p === "term" ? "This term" : "Full year (5% off)"}
+                            {p === "term" ? "This term" : "Full year, paid up front"}
                           </button>
                         ))}
                       </div>

@@ -289,6 +289,13 @@ export const programs = pgTable("programs", {
   // 0 = pro-rate from day one, which is every other programme and the
   // behaviour every existing row had before this column existed.
   prorataGraceWeeks: integer("prorata_grace_weeks").notNull().default(0),
+  // Early-bird ladder for paying the YEAR up front: [{ until, bps }] with `until`
+  // an instant carrying its offset. NULL = the policy's flat 5% (no dates).
+  fullYearDiscountTiers: jsonb("full_year_discount_tiers").$type<Array<{ until: string; bps: number }> | null>(),
+  // The e-Sign template a family signs for this programme. Signing it is the
+  // invitation: a signed agreement may register and pay while the programme is
+  // closed to the public, and the signing page hands over to payment.
+  agreementTemplateId: integer("agreement_template_id"),
 
   // Weekly recurring pattern for term-mode programs — JSON array of slots:
   //   [{ daysOfWeek: number[], startTime: "HH:MM", endTime: "HH:MM",

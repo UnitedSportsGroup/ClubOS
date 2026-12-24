@@ -104,6 +104,8 @@ interface Quote {
   totalCents: number;
   termsCovered: number;
   reason: string;
+  /** Full-year plan: the discount in force, in basis points (1000 = 10%). */
+  discountBps?: number | null;
   /** Pro-rata, present on 'term' quotes when the programme is bound to a term. */
   sessionsRemaining?: number | null;
   totalSessions?: number | null;
@@ -222,6 +224,13 @@ const EMPTY_GUARDIAN: GuardianForm = {
   firstName: "", lastName: "", email: "", phone: "", alternatePhone: "", relationship: "",
 };
 const EMPTY_EMERGENCY: EmergencyForm = { name: "", phone: "" };
+/** " (10%)" for a full-year quote, read off the quote — never a number typed here. */
+const pctOf = (q: { discountBps?: number | null } | null | undefined) => (q?.discountBps ? ` (${q.discountBps / 100}%)` : "");
+/** The signing token of a family's signed player agreement, when they arrived from it. */
+const agreementToken = () => {
+  const v = new URLSearchParams(window.location.search).get("agreement") || "";
+  return /^[A-Za-z0-9_-]{20,64}$/.test(v) ? v : "";
+};
 const EMPTY_CONSENTS: ConsentsForm = { policy: false, medical: false, photo: false, newsletter: false };
 
 const GENDER_LABELS: Record<Gender, string> = { male: "Male", female: "Female", other: "Other" };
@@ -880,6 +889,41 @@ export default function AcademyRegisterPage() {
       .catch(() => {})
       .finally(() => { if (isLive()) setPrefillChecked(true); });
 
+  // Arrived from a signed player agreement: start the form with what they
+  // already told us there. Only blank fields are filled, so a signed-in
+  // family's own record (loaded below) is never overwritten.
+  useEffect(() => {
+    const agreed = agreementToken();
+    if (!agreed) return;
+    let live = true;
+    fetch(`/api/public/agreed/${agreed}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const pf = d?.prefill;
+        if (!live || !pf) return;
+        setChild((c) => ({
+          ...c,
+          firstName: c.firstName || pf.child?.firstName || "",
+          lastName: c.lastName || pf.child?.lastName || "",
+          dateOfBirth: c.dateOfBirth || pf.child?.dateOfBirth || "",
+          school: c.school || pf.child?.school || "",
+          medicalNotes: c.medicalNotes || pf.child?.medicalNotes || "",
+        }));
+        setGuardian((g) => ({
+          ...g,
+          firstName: g.firstName || pf.guardian?.firstName || "",
+          lastName: g.lastName || pf.guardian?.lastName || "",
+          email: g.email || pf.guardian?.email || "",
+          relationship: g.relationship || pf.guardian?.relationship || "",
+        }));
+        setEmergency((e) => (e.name || e.phone ? e : { name: pf.emergency?.name || "", phone: pf.emergency?.phone || "" }));
+      })
+      .catch(() => {});
+    return () => { live = false; };
+    // Runs once on mount; it only calls state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     let live = true;
     loadPrefill(false, () => live);
@@ -900,7 +944,8 @@ export default function AcademyRegisterPage() {
     if (!slug) return;
     setLoading(true);
     setLoadError(null);
-    fetch(`/api/public/academy/programmes/${encodeURIComponent(slug)}`)
+    const agreed = agreementToken();
+    fetch(`/api/public/academy/programmes/${encodeURIComponent(slug)}${agreed ? `?agreement=${agreed}` : ""}`)
       .then(async (r) => {
         const body = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(body.message || "This programme isn't available right now.");
@@ -923,6 +968,9 @@ export default function AcademyRegisterPage() {
           const wanted = Number(new URLSearchParams(window.location.search).get("option"));
           if (wanted && body.programme.options.some((o: ProgrammeOption) => o.id === wanted)) setSelectedOptionId(wanted);
         }
+        // The payment page after signing hands over the plan the family picked.
+        // Only a plan this programme offers; the price is never taken from the URL.
+        if (new URLSearchParams(window.location.search).get("plan") === "year" && body.programme.allowFullYear) setPlan("year");
         document.title = `Register — ${body.programme.name} | Christchurch United FC`;
 
         // Initialise the Meta pixel on the funnel itself. Without this there is
@@ -1076,6 +1124,7 @@ export default function AcademyRegisterPage() {
           programSlug: slug,
           programOptionId: selectedOption.id,
           paymentPlan: plan,
+          agreementToken: agreementToken() || undefined,
           discountCode: promo ? promo.code : undefined,
           // A child we already hold, picked by a signed-in family. A claim only —
           // the server re-proves ownership and ignores it if the form no longer
@@ -1694,7 +1743,7 @@ export default function AcademyRegisterPage() {
                         <span>4 terms</span><span className="font-mono line-through">{money(registerResponse.quote.subtotalCents)}</span>
                       </div>
                       <div className="flex justify-between text-sm" style={{ color: BRAND.goldBright }}>
-                        <span>Full-year saving (5%)</span><span className="font-mono">−{money(registerResponse.quote.discountCents)}</span>
+                        <span>Full-year saving{pctOf(registerResponse.quote)}</span><span className="font-mono">−{money(registerResponse.quote.discountCents)}</span>
                       </div>
                     </>
                   )}
@@ -1875,7 +1924,7 @@ function ChooseStep({
                           <span className="ml-2 font-mono text-[12px] line-through" style={{ color: BRAND.mute }}>{money(q.subtotalCents)}</span>
                         )}
                         {p === "year" && q.discountCents > 0 && (
-                          <span className="ml-2 text-[12px] font-semibold" style={{ color: BRAND.goldBright }}>save {money(q.discountCents)} (5%)</span>
+                          <span className="ml-2 text-[12px] font-semibold" style={{ color: BRAND.goldBright }}>save {money(q.discountCents)}{pctOf(q)}</span>
                         )}
                       </div>
                     )}
@@ -1940,7 +1989,7 @@ function SummaryAside({
                   <span>4 terms</span><span className="font-mono line-through">{money(selectedQuote.subtotalCents)}</span>
                 </div>
                 <div className="flex justify-between" style={{ color: BRAND.goldBright }}>
-                  <span>Full-year saving (5%)</span><span className="font-mono">−{money(selectedQuote.discountCents)}</span>
+                  <span>Full-year saving{pctOf(selectedQuote)}</span><span className="font-mono">−{money(selectedQuote.discountCents)}</span>
                 </div>
               </>
             )}

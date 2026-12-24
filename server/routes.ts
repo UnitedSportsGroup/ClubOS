@@ -108,6 +108,9 @@ import {
   quoteAcademy as quoteAcademyFees,
   checkEligibility as checkAcademyEligibility,
   fullYearAvailable as academyFullYearAvailable,
+  fullYearDiscountAt as academyFullYearDiscountAt,
+  optionForGrade as academyOptionForGrade,
+  FULL_YEAR_DISCOUNT_BPS as ACADEMY_FULL_YEAR_BPS,
   validateAcademyRegistration,
   nzTodayIso,
   termProgress as academyTermProgress,
@@ -2985,7 +2988,16 @@ export async function registerRoutes(
   ) {
     if (plan === "year") {
       // Buying the season, not a slice of the current term — no pro-rata.
-      return { ...quoteAcademyFees({ termPriceCents, plan, section }), sessionsRemaining: null, totalSessions: null, termStatus: null };
+      // A programme may carry a dated early-bird ladder (10% → 5% → none). The
+      // SERVER's clock picks the step; a programme without one keeps the flat 5%.
+      const ladder = academyFullYearDiscountAt(program.fullYearDiscountTiers, Date.now());
+      return {
+        ...quoteAcademyFees({ termPriceCents, plan, section, ...(ladder ? { fullYearDiscountBps: ladder.bps } : {}) }),
+        discountBps: ladder ? ladder.bps : ACADEMY_FULL_YEAR_BPS,
+        discountUntil: ladder?.until ?? null,
+        discountNext: ladder?.next ?? null,
+        sessionsRemaining: null, totalSessions: null, termStatus: null,
+      };
     }
 
     const totalSessions = program.sessionCount ?? ACADEMY_DEFAULT_SESSIONS;
@@ -3018,7 +3030,7 @@ export async function registerRoutes(
   }
 
   /** Shape a programme for the public list/detail views. Never leaks internals. */
-  function publicAcademyProgramme(p: any, options: any[], spotsRemaining: number | null, term: any | null) {
+  function publicAcademyProgramme(p: any, options: any[], spotsRemaining: number | null, term: any | null, invited = false) {
     const section: "core" | "additional" = p.academySection === "additional" ? "additional" : "core";
     const sellable = options.filter((o) => o.isActive && (o.fullPriceCents ?? 0) > 0);
     // A term that has finished cannot be sold, however open the admin left it.
@@ -3044,7 +3056,9 @@ export async function registerRoutes(
       isFull: typeof spotsRemaining === "number" && spotsRemaining <= 0,
       // The gate. `registrationOpen` is an explicit admin decision; a priced
       // option is proof somebody entered the fee schedule.
-      registrationOpen: Boolean(p.registrationOpen) && sellable.length > 0 && !termEnded,
+      // `invited` = the caller holds a SIGNED agreement for this programme — the
+      // way into a programme that is closed to the public (see academyAgreementFor).
+      registrationOpen: (Boolean(p.registrationOpen) || invited) && sellable.length > 0 && !termEnded,
       allowFullYear: academyFullYearAvailable(section, term?.termNumber ?? null),
       options: sellable.map((o) => ({
         id: o.id,
@@ -3225,7 +3239,10 @@ export async function registerRoutes(
       }
       const options = await storage.getProgramOptions(program.id, { activeOnly: true });
       const term = await academyTermFor(program);
-      const shaped = publicAcademyProgramme(program, options, await academySpotsRemaining(program), term);
+      const invited = !program.registrationOpen && req.query.agreement
+        ? (await academyAgreementFor(String(req.query.agreement)))?.program.id === program.id
+        : false;
+      const shaped = publicAcademyProgramme(program, options, await academySpotsRemaining(program), term, invited);
 
       // Quote every sellable option under every plan the policy permits, so the
       // page can render real prices without ever computing money itself. Term
@@ -3319,7 +3336,12 @@ export async function registerRoutes(
       if (!program || !program.isActive || program.type !== "academy") {
         return res.status(404).json({ message: "Programme not found" });
       }
-      if (!program.registrationOpen) {
+      // A programme closed to the public still sells to a family holding a SIGNED
+      // agreement for it — signing is the invitation. Re-proved here from the
+      // token; the browser saying "I was invited" counts for nothing.
+      const agreement = body.agreementToken ? await academyAgreementFor(String(body.agreementToken)) : null;
+      const invitedByAgreement = agreement?.program.id === program.id;
+      if (!program.registrationOpen && !invitedByAgreement) {
         return res.status(409).json({ code: "not_open", waitlist: true, message: "Registrations for this programme aren't open yet." });
       }
       const section: "core" | "additional" = program.academySection === "additional" ? "additional" : "core";
@@ -3644,7 +3666,7 @@ export async function registerRoutes(
         policyAcceptedAt: now,
         policyVersion: ACADEMY_POLICY_VERSION,
         nzfConsentAt: now,
-        notes: body.notes ? String(body.notes).trim() : null,
+        notes: [body.notes ? String(body.notes).trim() : "", invitedByAgreement && agreement ? `Player agreement signed: e-Sign #${agreement.doc.id}` : ""].filter(Boolean).join("\n") || null,
         source: sourceIn,
         utmSource: utmVal("source"),
         utmMedium: utmVal("medium"),
@@ -18433,12 +18455,13 @@ export async function registerRoutes(
         <p style="font-size:11px;color:#aaa;margin-top:24px">You're receiving this because ${p.fromName} requested your signature. Signing is electronic and legally valid under the Contract and Commercial Law Act 2017 (NZ).</p>
       </div>
     </div>`;
-  const esignDoneHtml = (p: { title: string; fromName: string }) => `
+  const esignDoneHtml = (p: { title: string; fromName: string; payUrl?: string | null }) => `
     <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;color:#1a1a1a">
       <div style="height:6px;background:linear-gradient(90deg,#937224,#C9A43E,#E4C56A)"></div>
       <div style="padding:28px 24px">
         <p style="font-size:17px;font-weight:700">✓ Fully signed</p>
         <p style="font-size:15px;line-height:1.6"><strong>${p.title}</strong> has been signed by all parties. The completed PDF, including the Certificate of Completion, is attached for your records.</p>
+        ${p.payUrl ? `<p style="font-size:15px;line-height:1.6;margin-top:18px">Next step: choose how to pay — the full year up front, or Term 1 only.</p><p style="margin:14px 0 0"><a href="${p.payUrl}" style="display:inline-block;background:#C9A43E;color:#111;font-weight:700;text-decoration:none;padding:13px 22px;border-radius:10px;font-size:15px">Go to payment</a></p>` : ""}
         <p style="font-size:12px;color:#aaa;margin-top:24px">Sent by ${p.fromName} · ClubOS e-Sign</p>
       </div>
     </div>`;
@@ -18539,8 +18562,14 @@ export async function registerRoutes(
     }
     const attachment = { filename: `${esignSafeName(doc.title)}-signed.pdf`, content: signedB64, contentType: "application/pdf" };
     const { sendEmail } = await import("./email");
+    // The family's copy carries the way to pay (a programme whose agreement this
+    // is). Staff copies never do. Best-effort: a lookup failure must not stop the email.
+    const formSigner = signers.find((s) => s.isFormSigner);
+    let payUrl: string | null = null;
+    try { if (formSigner && (await academyAgreementFor(formSigner.token))) payUrl = `${esignPublicBase(org?.slug)}/agreed/${formSigner.token}`; } catch { /* no pay link */ }
     for (const to of recipients) {
-      try { await sendEmail({ to, from: fromForOrg(doc.organizationId, fromName), subject: `Completed: ${doc.title}`, html: esignDoneHtml({ title: doc.title, fromName }), attachments: [attachment] }); } catch { /* keep going */ }
+      const mine = payUrl && formSigner && to === formSigner.email ? payUrl : null;
+      try { await sendEmail({ to, from: fromForOrg(doc.organizationId, fromName), subject: `Completed: ${doc.title}`, html: esignDoneHtml({ title: doc.title, fromName, payUrl: mine }), attachments: [attachment] }); } catch { /* keep going */ }
     }
   }
 
@@ -18579,7 +18608,12 @@ export async function registerRoutes(
     const [o] = await db.select({ slug: organizations.slug }).from(organizations).where(eq(organizations.id, orgId));
     return o?.slug ?? "";
   }
-  function esignOpenLinkUrl(token: string) { return `${appBaseUrl()}/agree/${token}`; }
+  /** The public host a brand's agreements are shared on. ClubOS serves the same
+   *  pages on every host; this only decides which address a family sees. */
+  function esignPublicBase(orgSlugOrBrand?: string | null) {
+    return orgSlugOrBrand === "christchurch-united" || orgSlugOrBrand === "cufc" ? "https://join.cufc.co.nz" : appBaseUrl();
+  }
+  function esignOpenLinkUrl(token: string, brandKey?: string | null) { return `${esignPublicBase(brandKey)}/agree/${token}`; }
   function esignTplOut(t: typeof esignTemplates.$inferSelect) {
     const st = (t.settings ?? {}) as Record<string, any>;
     const ol = st.openLink as any;
@@ -18588,7 +18622,7 @@ export async function registerRoutes(
       brand: t.brand, brandKey: brandKeyOf(t.brand as any), content: t.content, variables: t.variables, form: t.form,
       settings: { ...st, openLink: undefined },
       published: isPublished(st),
-      openLink: ol?.token ? { enabled: ol.enabled === true, url: esignOpenLinkUrl(ol.token), clubSignedBy: ol.clubSignature?.name ?? null, clubSignedAt: ol.clubSignature?.adoptedAt ?? null } : null,
+      openLink: ol?.token ? { enabled: ol.enabled === true, url: esignOpenLinkUrl(ol.token, brandKeyOf(t.brand as any)), clubSignedBy: ol.clubSignature?.name ?? null, clubSignedAt: ol.clubSignature?.adoptedAt ?? null } : null,
       createdAt: t.createdAt,
     };
   }
@@ -19085,6 +19119,73 @@ export async function registerRoutes(
   });
 
   // ---- Public signing endpoints (token-gated, no login) ----
+  // ── A signed agreement that belongs to a programme ─────────────────────────
+  // programs.agreement_template_id says "this is the agreement a family signs for
+  // this programme". Returns the signer, their document and the programme ONLY
+  // for the family's own signed, un-voided copy. The 128-bit signing token is the
+  // whole credential, exactly as it is for the signing page itself.
+  async function academyAgreementFor(token: string) {
+    if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
+    const loaded = await esignLoadByToken(token);
+    if (!loaded) return null;
+    const { signer, doc } = loaded;
+    if (signer.status !== "signed" || doc.status === "voided" || !doc.templateId) return null;
+    if (!(signer.isFormSigner ?? (signer.signingOrder === 0))) return null;
+    const [program] = await db.select().from(programsTable)
+      .where(and(eq(programsTable.agreementTemplateId, doc.templateId), eq(programsTable.isActive, true), eq(programsTable.type, "academy")));
+    if (!program) return null;
+    return { signer, doc, program: program as any };
+  }
+
+  // Public — "thank you, here is how to pay", shown the moment a family signs.
+  // Every figure comes from academyQuoteFor, the function that charges the card.
+  app.get("/api/public/agreed/:token", async (req, res) => {
+    try {
+      const hit = await academyAgreementFor(String(req.params.token));
+      if (!hit) return res.status(404).json({ message: "We couldn't find a signed agreement for this link." });
+      const { signer, doc, program } = hit;
+      const [tpl] = await db.select().from(esignTemplates).where(eq(esignTemplates.id, doc.templateId!));
+      const fd = (signer.formData ?? {}) as Record<string, any>;
+      const section: "core" | "additional" = program.academySection === "additional" ? "additional" : "core";
+      const options = (await storage.getProgramOptions(program.id, { activeOnly: true })).filter((o: any) => (o.fullPriceCents ?? 0) > 0);
+      const term = await academyTermFor(program);
+      const dobField = ((tpl?.form ?? []) as any[]).find((f) => f.type === "dob");
+      const dob = dobField && /^\d{4}-\d{2}-\d{2}$/.test(String(fd[dobField.key] ?? "")) ? String(fd[dobField.key]) : null;
+      const seasonYear: number = program.seasonYear ?? term?.year ?? Number(nzTodayIso().slice(0, 4));
+      const grade = dob ? seasonYear - Number(dob.slice(0, 4)) : null;
+      const option: any = academyOptionForGrade(options as any[], grade);
+      const quote = (plan: "term" | "year") => {
+        if (!option) return null;
+        if (plan === "year" && !academyFullYearAvailable(section, term?.termNumber ?? null)) return null;
+        try { return academyQuoteFor(program, term, section, option.fullPriceCents, plan); } catch { return null; }
+      };
+      const playerName = String(fd.player_name || signer.signatureName || signer.name || "").trim();
+      const [first, ...rest] = playerName.split(/\s+/);
+      const gName = String(fd.guardian_name || "").trim();
+      const [gFirst, ...gRest] = gName.split(/\s+/);
+      const paid = esignRows(await db.execute(sql`SELECT 1 FROM registrations WHERE program_id = ${program.id} AND status IN ('confirmed','refunded','partially_refunded') AND notes LIKE ${`%e-Sign #${doc.id}%`} LIMIT 1`)).length > 0;
+      res.json({
+        brand: tpl?.brand ?? null,
+        docTitle: (tpl?.content as any)?.docTitle ?? tpl?.name ?? doc.title,
+        playerName, playerFirstName: first || "",
+        programme: { slug: program.slug, name: program.name },
+        term: term ? { name: term.name, termNumber: term.termNumber, year: term.year, startDate: term.startDate } : null,
+        option: option ? { id: option.id, name: option.name, termPriceCents: option.fullPriceCents } : null,
+        termQuote: quote("term"),
+        yearQuote: quote("year"),
+        serverNow: new Date().toISOString(),
+        paid,
+        // What they already told us, so the registration form starts filled in.
+        // Only what the agreement actually holds; nothing is guessed.
+        prefill: {
+          child: { firstName: first || "", lastName: rest.join(" "), dateOfBirth: dob ?? "", school: String(fd.school ?? ""), medicalNotes: String(fd.medical ?? "") },
+          guardian: { firstName: gName ? gFirst : "", lastName: gName ? gRest.join(" ") : "", email: signer.email, relationship: String(fd.guardian_relationship ?? "") },
+          emergency: { name: String(fd.emergency_contact ?? ""), phone: String(fd.emergency_phone ?? "") },
+        },
+      });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
   async function esignLoadByToken(token: string) {
     const [signer] = await db.select().from(esignSigners).where(eq(esignSigners.token, token));
     if (!signer) return null;
@@ -19265,7 +19366,10 @@ export async function registerRoutes(
           `Signed: ${signer.name} (${signedCount}/${all.length}) — ${doc.title}`,
           `<strong>${signer.name}</strong> has signed (${signedCount} of ${all.length} signatures in). Still waiting on: ${all.filter((s) => s.status !== "signed").map((s) => s.name).join(", ")}.`);
       }
-      res.json({ ok: true, allComplete });
+      // An agreement that belongs to a programme hands straight over to payment.
+      let next: string | null = null;
+      try { if (isFormSigner && (await academyAgreementFor(signer.token))) next = `/agreed/${signer.token}`; } catch { /* signing already succeeded */ }
+      res.json({ ok: true, allComplete, next });
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
