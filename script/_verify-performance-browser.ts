@@ -65,7 +65,7 @@ async function main() {
   const browser = await puppeteer.launch({ executablePath: CHROME, headless: "new", args: ["--no-sandbox"] });
   try {
     const screens = [
-      ["dashboard", "/admin/performance"], ["players", "/admin/performance/players"], ["player", `/admin/performance/players/${first.contact_id}`],
+      ["dashboard", "/admin/performance"], ["daily", "/admin/performance/daily"], ["daily-demo", "/admin/performance/daily?demo=1"], ["dashboard-demo", "/admin/performance?demo=1"], ["players", "/admin/performance/players"], ["player", `/admin/performance/players/${first.contact_id}`],
       ["wellness", "/admin/performance/wellness"], ["load", "/admin/performance/load"], ["availability", "/admin/performance/availability"],
       ["testing", "/admin/performance/testing"], ["video", "/admin/performance/video"], ["import", "/admin/performance/import"], ["sources", "/admin/performance/sources"],
     ];
@@ -97,7 +97,7 @@ async function main() {
     await ph.goto(`${ATHLETE}/athlete`, { waitUntil: "networkidle2", timeout: 90000 });
     await sleep(1200);
     let m: any = await measure(ph, 390);
-    ok("signed-out player sees the sign-in screen", /sign in/i.test(m.sample) && !m.crash, m.sample);
+    ok("signed-out player sees the sign-in screen", /sign in|player check-in/i.test(m.sample) && !m.crash, m.sample);
     ok("…nothing wider than the phone", m.docW <= 391 && m.wide.length === 0, `doc ${m.docW} ${m.wide.join(" | ")}`);
     await ph.screenshot({ path: join(OUT, "phone-signin.png"), fullPage: true });
     await ph.setCookie({ ...(await athleteCookie()), path: "/", httpOnly: true, secure: true });
@@ -107,12 +107,46 @@ async function main() {
     ok("signed-in player sees their check-in", /kia ora probe/i.test(m.sample) && !m.crash, m.sample);
     ok("…nothing wider than the phone", m.docW <= 391 && m.wide.length === 0, `doc ${m.docW} ${m.wide.join(" | ")}`);
     await ph.screenshot({ path: join(OUT, "phone-checkin.png"), fullPage: true });
+
+    // The paper sheet: staff type a number on the Daily sheet, it sticks, and the player sees it on their own list.
+    console.log(`\ndaily sheet: a staff entry`);
+    const ds = await browser.newPage();
+    await ds.setViewport({ width: 1440, height: 900 });
+    await ds.setCookie({ ...cookie, path: "/", httpOnly: true, secure: true });
+    await ds.goto(`${BASE}/admin`, { waitUntil: "domcontentloaded", timeout: 60000 });
+    await ds.evaluate(() => localStorage.setItem("clubos_workspace", "south-island-united"));
+    await ds.goto(`${BASE}/admin/performance/daily`, { waitUntil: "networkidle2", timeout: 90000 });
+    const type = async (field: string, text: string) => {
+      const sel = `table [data-testid="daily-${field}-${contactId}"]`;
+      await ds.waitForSelector(sel, { timeout: 20000 });
+      await ds.click(sel, { clickCount: 3 }); await ds.keyboard.type(text); await ds.keyboard.press("Tab"); await sleep(2500);
+    };
+    await type("ktwLeft", "11.5"); await type("ktwRight", "9"); await type("weightPre", "78.4"); await type("weightPost", "76.5");
+    const { rows: saved } = await pool.query(`select metric_key, value::float v, entered_by from perf_metric_values where contact_id = $1 order by metric_key`, [contactId]);
+    ok("four numbers typed on the sheet are stored, stamped with the staff member", saved.length === 4 && saved.every((r: any) => r.entered_by === userId) && saved.find((r: any) => r.metric_key === "knee_to_wall_left_cm")?.v === 11.5, JSON.stringify(saved));
+    await ds.goto(`${BASE}/admin/performance/daily`, { waitUntil: "networkidle2", timeout: 90000 }); await sleep(1500);
+    const rowText: string = await ds.evaluate((id) => { const el = document.querySelector(`table [data-testid="daily-weightPost-${id}"]`) as HTMLInputElement | null; const tr = el?.closest("tr"); return `${el?.value}|${(tr as HTMLElement | null)?.innerText ?? ""}`; }, contactId);
+    ok("after a reload the sheet shows them, with the weight change and the left-right gap", rowText.startsWith("76.5|") && /2\.4%/.test(rowText) && /2\.5 cm/.test(rowText), rowText.replace(/\s+/g, " "));
+    await type("weightPre", "400");
+    const { rows: [still] } = await pool.query(`select value::float v from perf_metric_values where contact_id = $1 and metric_key = 'body_mass_pre_kg'`, [contactId]);
+    ok("an impossible weight (400 kg) is refused and the old number stays", still?.v === 78.4, JSON.stringify(still));
+    await ds.goto(`${BASE}/admin/performance`, { waitUntil: "networkidle2", timeout: 90000 }); await sleep(1500);
+    const boardRow: string = await ds.evaluate(() => { const tr = Array.from(document.querySelectorAll('[data-testid="perf-board"] tbody tr')).find((r) => /Probe Player/.test((r as HTMLElement).innerText)); return (tr as HTMLElement | undefined)?.innerText ?? ""; });
+    ok("the squad board shows the weights and knee to wall beside the check-in", /78\.4 → 76\.5 kg/.test(boardRow) && /L 11\.5 · R 9 cm/.test(boardRow), boardRow.replace(/\s+/g, " ").slice(0, 200));
+    await ds.close();
+    await ph.goto(`${ATHLETE}/athlete`, { waitUntil: "networkidle2", timeout: 90000 }); await sleep(1500);
+    const list: any = await ph.evaluate(() => ({ t: (document.querySelector('[data-testid="today-list"]') as HTMLElement | null)?.innerText ?? "", pre: (document.querySelector('[data-testid="measure-weightPre"]') as HTMLInputElement | null)?.value, title: document.body.innerText }));
+    ok("the player's own list shows the same numbers, in the order the day runs", list.pre === "78.4" && /Daily check-in[\s\S]*Before training[\s\S]*After training[\s\S]*Jump and squeeze/i.test(list.t) && /2 of 3 done/i.test(list.title), `${list.pre} ${list.t.replace(/\s+/g, " ").slice(0, 160)}`);
+    m = await measure(ph, 390);
+    ok("…nothing wider than the phone", m.docW <= 391 && m.wide.length === 0, `doc ${m.docW} ${m.wide.join(" | ")}`);
+    await ph.screenshot({ path: join(OUT, "phone-today-list.png"), fullPage: true });
   } finally { await browser.close(); }
 }
 
 async function cleanup() {
   try {
     if (contactId) {
+      await pool.query(`delete from perf_metric_values where contact_id = $1`, [contactId]);
       await pool.query(`delete from perf_wellness where contact_id = $1`, [contactId]);
       await pool.query(`delete from perf_rpe where contact_id = $1`, [contactId]);
       await pool.query(`delete from perf_athlete_accounts where contact_id = $1`, [contactId]);

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { formatMetric, metricByKey } from "@shared/performance";
-import { BOARD_VALD, pctChange } from "@shared/perf-squad";
+import { BOARD_VALD, pctChange, ktwTone, massTone, signed } from "@shared/perf-squad";
 import {
   AvailBadge, BandPill, DateField, Pill, Empty, LevelDot, Loading, LoadError, PageHead, Panel, Pick, ScoreFlag, Stat,
   TableWrap, td, th, niceDay, send, refresh, useOverview, useSaver, FormError, DemoBanner, type BoardPlayer,
@@ -36,6 +36,26 @@ function ValdCell({ p, today }: { p: BoardPlayer; today: string }) {
   );
 }
 
+/** Weights around training and knee to wall for the day looked at (an older reading carries its day). */
+function BodyCell({ p, today }: { p: BoardPlayer; today: string }) {
+  const b = p.body;
+  if (!b.weightPre && !b.weightPost && !b.ktwLeft && !b.ktwRight) return <span className="text-xs text-muted-foreground">Not taken</span>;
+  const day = (r: { date: string } | null) => (r && r.date !== today ? <span className="ml-1 text-muted-foreground">{niceDay(r.date)}</span> : null);
+  const n = (r: { value: number } | null) => (r ? r.value : "—");
+  return (
+    <div className="space-y-0.5 min-w-[12rem] text-xs whitespace-nowrap" data-testid="perf-board-body">
+      {(b.weightPre || b.weightPost) && (
+        <div><span className="text-muted-foreground">Weight</span> <span className="font-medium tabular-nums text-foreground">{n(b.weightPre)} → {n(b.weightPost)} kg</span>
+          {b.changePct != null && <span className="ml-1"><Pill tone={massTone(b.changePct) === "amber" ? "amber" : "green"}>{signed(b.changePct, "%")}</Pill></span>}{day(b.weightPost ?? b.weightPre)}</div>
+      )}
+      {(b.ktwLeft || b.ktwRight) && (
+        <div><span className="text-muted-foreground">Knee to wall</span> <span className="font-medium tabular-nums text-foreground">L {n(b.ktwLeft)} · R {n(b.ktwRight)} cm</span>
+          {b.ktwDiff != null && <span className="ml-1"><Pill tone={ktwTone(b.ktwDiff) === "amber" ? "amber" : "green"}>{signed(b.ktwDiff, " cm")}</Pill></span>}{day(b.ktwLeft ?? b.ktwRight)}</div>
+      )}
+    </div>
+  );
+}
+
 export default function Board() {
   const [date, setDate] = useState("");
   const q = useOverview(date || undefined);
@@ -48,8 +68,8 @@ export default function Board() {
     <div className="space-y-5 min-w-0">
       <PageHead
         title="Performance"
-        blurb="Who is ready to train today: availability, check-in, jump and squeeze tests, effort and load in one place."
-        right={<div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">Looking at</span><DateField value={date || d?.today || ""} onChange={setDate} className="w-48" testId="perf-date" /></div>}
+        blurb="Who is ready to train today: availability, check-in, weight and knee to wall, jump and squeeze tests, effort and load in one place."
+        right={<div className="flex items-center gap-2"><a href="/admin/performance/daily" onClick={(e) => { e.preventDefault(); navigate("/admin/performance/daily"); }} className="h-11 md:h-9 inline-flex items-center px-3 rounded-md border border-border text-sm hover:bg-muted/50" data-testid="perf-open-daily">Daily sheet</a><span className="text-xs text-muted-foreground">Looking at</span><DateField value={date || d?.today || ""} onChange={setDate} className="w-48" testId="perf-date" /></div>}
       />
       <DemoBanner />
       {q.isLoading && <Loading />}
@@ -73,7 +93,7 @@ export default function Board() {
               <TableWrap>
                 <table className="w-full" data-testid="perf-board">
                   <thead><tr>
-                    {["Player", "Ready?", "Availability", "Check-in", "Jump and squeeze (VALD)", "Effort (RPE)", "Load (7 days)", "ACWR", "GPS"].map((h) => <th key={h} className={th}>{h}</th>)}
+                    {["Player", "Ready?", "Availability", "Check-in", "Weight and knee to wall", "Jump and squeeze (VALD)", "Effort (RPE)", "Load (7 days)", "ACWR", "GPS"].map((h) => <th key={h} className={th}>{h}</th>)}
                   </tr></thead>
                   <tbody>
                     {d.players.map((p) => (
@@ -106,6 +126,7 @@ export default function Board() {
                             </>
                           ) : <span className="text-xs text-muted-foreground">No check-in</span>}
                         </td>
+                        <td className={td}><BodyCell p={p} today={d.today} /></td>
                         <td className={td}><ValdCell p={p} today={d.today} /></td>
                         <td className={td}>
                           {p.rpe.length ? p.rpe.map((r, i) => <div key={i} className="text-xs">{niceDay(r.date)} · {r.kind} · <span className="font-medium">{r.rpe}</span>/10{r.minutes ? ` · ${r.minutes} min` : ""}</div>) : <span className="text-muted-foreground">—</span>}

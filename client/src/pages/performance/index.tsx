@@ -3,6 +3,7 @@
 import { useParams } from "wouter";
 import Board from "./board";
 import Players from "./players";
+import Daily from "./daily";
 import PlayerPage from "./player";
 import Wellness from "./wellness";
 import Load from "./load";
@@ -22,6 +23,7 @@ export default function PerformancePage() {
   else switch (params.section) {
     case undefined: case "": case "dashboard": body = <Board />; break;
     case "players": body = <Players />; break;
+    case "daily": body = <Daily />; break;
     case "wellness": body = <Wellness />; break;
     case "load": body = <Load />; break;
     case "availability": body = <Availability />; break;
