@@ -77,7 +77,8 @@ ok("an invalid test gives nothing", V.smartspeedReadings({ ...ss, isValid: false
 const siu: V.SmartspeedSummary = { ...ss, testName: "10 & 40m Sprint (SIU Sprint Test)", runningSummaryFields: { totalTimeSeconds: 4.919, velocityFields: { peakVelocityMetersPerSecond: 9.107, distance: 40 }, gateSummaryFields: { cumulativeOne: 1.625, cumulativeTwo: 4.919, cumulativeThree: 0 } } };
 ok("SIU sprint test → 10 m split, 40 m time, peak speed", V.smartspeedReadings(siu).map((r) => `${r.metricKey}=${r.value}`).sort().join() === "smartspeed_peak_velocity_ms=9.11,smartspeed_sprint_10m_s=1.625,smartspeed_sprint_40m_s=4.919");
 ok("another 40 m test's first gate is NOT called 10 m", !V.smartspeedReadings({ ...siu, testName: "40m Sprint" }).some((r) => r.metricKey === "smartspeed_sprint_10m_s"));
-ok("100 m has a metric", V.smartspeedReadings({ ...ss, runningSummaryFields: { totalTimeSeconds: 12.4, velocityFields: { distance: 100 } } })[0]?.metricKey === "smartspeed_sprint_100m_s");
+ok("a 'distance 100' test gets no time row (the club's is mis-set)", V.smartspeedReadings({ ...ss, runningSummaryFields: { totalTimeSeconds: 1.9, velocityFields: { peakVelocityMetersPerSecond: 52.6, distance: 100 } } }).length === 0);
+ok("a peak speed no person can run is not a reading", !V.smartspeedReadings({ ...ss, runningSummaryFields: { totalTimeSeconds: 1.7, velocityFields: { peakVelocityMetersPerSecond: 12.6, distance: 10 } } }).some((r) => r.metricKey === "smartspeed_peak_velocity_ms"));
 
 // ── DynaMo: only (body part, movement, position) in DYNAMO_MAP
 const dy: V.DynamoTest = { id: "d", athleteId: "p", startTimeUTC: "2024-09-04T05:01:48.60773Z", modifiedDateUtc: "2024-09-04T05:02:00Z", testCategory: "Strength", bodyRegion: "Knee", movement: "Flexion", position: "Seated",

@@ -220,7 +220,11 @@ export interface SmartspeedSummary { id: string; profileId: string; testDateUtc:
   runningSummaryFields?: { totalTimeSeconds?: number | null; velocityFields?: { peakVelocityMetersPerSecond?: number | null; distance?: number | null } | null;
     gateSummaryFields?: Record<string, number | null | undefined> | null } | null }
 /** Straight-line sprint distances we name a metric for. A distance not in this list gets no time row. */
-export const SMARTSPEED_DISTANCES = [5, 10, 20, 30, 40, 100] as const;
+// 🔴 NOT 100: the club's "100m Sprint" test reports distance 100 with times of 1.7–2.1 s (24 Dec 2026), so its
+//    distance setting in VALD is wrong. Taking it would show a 100 m in two seconds.
+export const SMARTSPEED_DISTANCES = [5, 10, 20, 30, 40] as const;
+/** Faster than any person has ever run (the record peak is about 12.4 m/s): a speed above this is a mis-set distance, not a reading. */
+export const SMARTSPEED_MAX_HUMAN_MS = 12.5;
 /** A middle gate only means a distance because of how THAT test is set up, so it is named per test. */
 export const SMARTSPEED_SPLITS: Array<{ testName: string; gate: string; distance: (typeof SMARTSPEED_DISTANCES)[number] }> = [
   { testName: "10 & 40m Sprint (SIU Sprint Test)", gate: "cumulativeOne", distance: 10 },
@@ -230,7 +234,7 @@ export function smartspeedReadings(s: SmartspeedSummary): Reading[] {
   const out: Reading[] = [];
   const run = s.runningSummaryFields;
   const peak = measured(run?.velocityFields?.peakVelocityMetersPerSecond);
-  if (peak != null) out.push({ metricKey: "smartspeed_peak_velocity_ms", value: round(peak, 2) });
+  if (peak != null && peak <= SMARTSPEED_MAX_HUMAN_MS) out.push({ metricKey: "smartspeed_peak_velocity_ms", value: round(peak, 2) });
   const dist = finite(run?.velocityFields?.distance);
   const time = measured(run?.totalTimeSeconds);
   if (time != null && dist != null && (SMARTSPEED_DISTANCES as readonly number[]).includes(Math.round(dist)) && Math.abs(dist - Math.round(dist)) < 0.01) {
