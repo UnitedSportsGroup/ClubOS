@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { formatMetric, metricByKey } from "@shared/performance";
+import { BOARD_VALD, pctChange } from "@shared/perf-squad";
 import {
   AvailBadge, BandPill, DateField, Pill, Empty, LevelDot, Loading, LoadError, PageHead, Panel, Pick, ScoreFlag, Stat,
   TableWrap, td, th, niceDay, send, refresh, useOverview, useSaver, FormError, DemoBanner, type BoardPlayer,
@@ -10,6 +11,29 @@ export function gpsText(p: BoardPlayer): string {
   const d = p.gps.total_distance_m, s = p.gps.top_speed_kmh;
   const bits = [d && formatMetric(d.value, metricByKey("total_distance_m")), s && formatMetric(s.value, metricByKey("top_speed_kmh"))].filter(Boolean);
   return bits.length ? bits.join(" · ") : "—";
+}
+
+/** The through-the-week VALD tests for one player: the reading, its day, and the change against the player's OWN average before it. */
+function ValdCell({ p, today }: { p: BoardPlayer; today: string }) {
+  const rows = BOARD_VALD.map((b) => ({ b, t: p.tests.find((x) => x.key === b.key) })).filter((x) => x.t);
+  if (!rows.length) return <span className="text-xs text-muted-foreground">No tests yet</span>;
+  const days = Array.from(new Set(rows.map((x) => x.t!.date)));
+  return (
+    <div className="space-y-0.5 min-w-[11rem]" data-testid="perf-board-vald">
+      {rows.map(({ b, t }) => {
+        const d = pctChange(t!.value, t!.ownAvg);
+        const good = d == null || d === 0 ? null : (d > 0) === t!.higherIsBetter;
+        return (
+          <div key={b.key} className="text-xs whitespace-nowrap">
+            <span className="text-muted-foreground">{b.short}</span> <span className="font-medium tabular-nums text-foreground">{t!.value}{t!.unit ? ` ${t!.unit}` : ""}</span>
+            {d != null && d !== 0 && <span className={`ml-1 tabular-nums ${good ? "text-emerald-700" : "text-red-700"}`}>{d > 0 ? "▲" : "▼"} {Math.abs(d)}%</span>}
+            {days.length > 1 && <span className="ml-1 text-muted-foreground">{niceDay(t!.date)}</span>}
+          </div>
+        );
+      })}
+      {days.length === 1 && <div className="text-[11px] text-muted-foreground">{days[0] === today ? "Tested today" : `Tested ${niceDay(days[0])}`}</div>}
+    </div>
+  );
 }
 
 export default function Board() {
@@ -24,7 +48,7 @@ export default function Board() {
     <div className="space-y-5 min-w-0">
       <PageHead
         title="Performance"
-        blurb="Who is ready to train today: availability, check-in, effort and load in one place."
+        blurb="Who is ready to train today: availability, check-in, jump and squeeze tests, effort and load in one place."
         right={<div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">Looking at</span><DateField value={date || d?.today || ""} onChange={setDate} className="w-48" testId="perf-date" /></div>}
       />
       <DemoBanner />
@@ -45,11 +69,11 @@ export default function Board() {
           {d.players.length === 0 ? (
             <Empty>No players on the squad yet. Add players to a South Island United squad in the Squads tab and they appear here.</Empty>
           ) : (
-            <Panel title="Squad board" note="Tap a player for their full page.">
+            <Panel title="Squad board" note="Tap a player for their full page. Jump and squeeze are each player's latest VALD test up to the day you are looking at; the arrow compares it with their own average before that.">
               <TableWrap>
                 <table className="w-full" data-testid="perf-board">
                   <thead><tr>
-                    {["Player", "Ready?", "Availability", "Check-in", "Effort (RPE)", "Load (7 days)", "ACWR", "GPS"].map((h) => <th key={h} className={th}>{h}</th>)}
+                    {["Player", "Ready?", "Availability", "Check-in", "Jump and squeeze (VALD)", "Effort (RPE)", "Load (7 days)", "ACWR", "GPS"].map((h) => <th key={h} className={th}>{h}</th>)}
                   </tr></thead>
                   <tbody>
                     {d.players.map((p) => (
@@ -82,6 +106,7 @@ export default function Board() {
                             </>
                           ) : <span className="text-xs text-muted-foreground">No check-in</span>}
                         </td>
+                        <td className={td}><ValdCell p={p} today={d.today} /></td>
                         <td className={td}>
                           {p.rpe.length ? p.rpe.map((r, i) => <div key={i} className="text-xs">{niceDay(r.date)} · {r.kind} · <span className="font-medium">{r.rpe}</span>/10{r.minutes ? ` · ${r.minutes} min` : ""}</div>) : <span className="text-muted-foreground">—</span>}
                         </td>

@@ -40,7 +40,25 @@ export interface SquadBody {
   ktwDiff: number | null;
   history: { date: string; weightPre: number | null; weightPost: number | null; ktwLeft: number | null; ktwRight: number | null }[];
 }
-export interface SquadTest { name: string; unit: string | null; value: number; date: string; prev: number | null; higherIsBetter: boolean }
+export interface SquadTest {
+  name: string; unit: string | null; value: number; date: string; prev: number | null; higherIsBetter: boolean;
+  /** Set on readings that come from a machine (VALD): the metric key, the player's own average of the readings BEFORE this one, and how many there were. */
+  key?: string; ownAvg?: number | null; earlier?: number;
+}
+/**
+ * The VALD tests the squad repeats through the week (jump and groin squeeze, Mondays and Fridays
+ * in Dec 2026), shown on the daily board beside the check-in. Everything else VALD sends is a
+ * from-time-to-time baseline and lives in Players → Testing. Change the list here only.
+ */
+export const BOARD_VALD: { key: string; short: string }[] = [
+  { key: "fd_cmj_height_cm", short: "Jump" },
+  { key: "fd_cmj_rsi_mod", short: "RSI-mod" },
+  { key: "dynamo_hip_add45_l_n", short: "Squeeze" },
+];
+/** Percent change of a reading against a reference, one decimal; null when there is nothing to compare with. */
+export function pctChange(value: number, ref: number | null | undefined): number | null {
+  return ref == null || ref === 0 ? null : Math.round(((value - ref) / ref) * 1000) / 10;
+}
 
 export interface SquadPlayer {
   contactId: number; name: string; firstName?: string | null; position: string | null; squadNumber: number | null; squad: string; email: string | null;
@@ -207,16 +225,19 @@ export function demoSquad(today: string): SquadBoard {
 
     // testing (VALD and field tests), last Tuesday against the one before
     const tDay = isoAdd(today, -1);
-    const t = (name: string, unit: string, value: number, change: number, hib: boolean): SquadTest => ({ name, unit, value: Math.round(value * 100) / 100, date: tDay, prev: Math.round(value * (1 - change) * 100) / 100, higherIsBetter: hib });
+    const t = (name: string, unit: string, value: number, change: number, hib: boolean, key?: string): SquadTest => {
+      const prev = Math.round(value * (1 - change) * 100) / 100;
+      return { name, unit, value: Math.round(value * 100) / 100, date: tDay, prev, higherIsBetter: hib, ...(key ? { key, ownAvg: prev, earlier: 4 } : {}) };
+    };
     const fatigue = story === "spike" ? -0.09 : story === "niggle" ? -0.06 : (r() - 0.45) * 0.06;
     const hamL = 360 + r() * 90, hamGap = story === "niggle" ? 0.14 : (r() - 0.5) * 0.08;
     const tests: SquadTest[] = [
-      t("ForceDecks CMJ · Jump height", "cm", 34 + r() * 9, fatigue, true),
-      t("ForceDecks CMJ · RSI-modified", "m/s", 0.42 + r() * 0.18, fatigue * 1.3, true),
+      t("ForceDecks CMJ · Jump height", "cm", 34 + r() * 9, fatigue, true, "fd_cmj_height_cm"),
+      t("ForceDecks CMJ · RSI-modified", "m/s", 0.42 + r() * 0.18, fatigue * 1.3, true, "fd_cmj_rsi_mod"),
       t("NordBord · Hamstring left", "N", hamL, (r() - 0.5) * 0.05, true),
       t("NordBord · Hamstring right", "N", hamL * (1 - hamGap), (r() - 0.5) * 0.05, true),
       t("NordBord · Imbalance", "%", Math.abs(hamGap) * 100, 0, false),
-      t("ForceFrame · Groin squeeze", "N", 420 + r() * 90, (r() - 0.5) * 0.06, true),
+      t("ForceFrame · Groin squeeze", "N", 420 + r() * 90, (r() - 0.5) * 0.06, true, "dynamo_hip_add45_l_n"),
       t("10m sprint", "s", 1.68 + r() * 0.14, (r() - 0.5) * 0.02, false),
       t("30m sprint", "s", 4.0 + r() * 0.3, (r() - 0.5) * 0.02, false),
       t("Yo-Yo IR1", "m", 1900 + Math.round(r() * 12) * 40, -0.03, true),
