@@ -40,6 +40,7 @@ import { pool } from "./db";
 import { sendEmail, SIU_FROM } from "./email";
 import { storage } from "./storage";
 import { registerCatapultSyncRoutes } from "./catapult-sync";
+import { registerValdSyncRoutes, valdConfigured } from "./vald-sync";
 import { registerPerformanceFormRoutes, todaysCheckIns } from "./performance-forms";
 import { answerText, formReport, isShown, liveQuestions, regionLabel, type FormDef } from "@shared/perf-forms";
 import { PLAYER_MEASURES, NO_MEASURES, ktwDifference, massChangePct, type Measures, type Reading, type SquadBody, type SquadTest } from "@shared/perf-squad";
@@ -496,6 +497,8 @@ export function registerPerformanceRoutes(app: Express) {
   const gate = [requireAuth, requirePerformance] as const;
   // Catapult One live sync: status + "Sync now" (server/catapult-sync.ts).
   registerCatapultSyncRoutes(app, gate);
+  // VALD live sync: status + "Sync now" (server/vald-sync.ts), same gate.
+  registerValdSyncRoutes(app, gate);
   // Check-in forms, the report, staff entry, the player's daily form and the demo.
   registerPerformanceFormRoutes(app, { gate, viewer, roster, onRoster, requireAthlete, requirePlayer, athleteOf, siuOrg, handle });
   // The app's own additions: the player's weights and knee to wall, the staff squad board, staff logins.
@@ -524,7 +527,7 @@ export function registerPerformanceRoutes(app: Express) {
     res.json({
       today: nzToday(),
       medical: v.medical,
-      sources: DATA_SOURCES.map((s) => ({ ...s, ...(special[s.key] ?? bySource.get(s.key) ?? { last: null, readings: 0 }) })),
+      sources: DATA_SOURCES.map((s) => ({ ...s, ...(s.key === "vald" && valdConfigured() ? { state: "built" as const } : {}), ...(special[s.key] ?? bySource.get(s.key) ?? { last: null, readings: 0 }) })),
       metrics: METRICS, formulas: FORMULAS, wellnessItems: WELLNESS_ITEMS, soreAreas: SORE_AREAS,
     });
   }));

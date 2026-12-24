@@ -70,6 +70,70 @@ function CatapultSyncPanel() {
   );
 }
 
+type ValdStatus = {
+  configured: boolean; scheduled: boolean; everyMinutes: number;
+  lastRunAt: string | null; lastSuccessAt: string | null; failing: boolean; lastError: string | null;
+  athletesSeen: number; athletesLinked: number; unlinkedAthletes: number; resultsWrittenLastRun: number | null;
+  products: Array<{ product: string; state: "data" | "no data" | "error"; tests: number; values: number; note: string | null }>;
+};
+const PRODUCT_NAME: Record<string, string> = { forcedecks: "ForceDecks", nordbord: "NordBord", forceframe: "ForceFrame", smartspeed: "SmartSpeed", dynamo: "DynaMo" };
+
+/** VALD live sync — status, last result, and a Sync now button. */
+function ValdSyncPanel() {
+  const q = usePerfQuery<ValdStatus>("vald-sync", "/sync/vald");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const s = q.data;
+  const syncNow = async () => {
+    setBusy(true); setNote(null);
+    try {
+      const r: any = await send("POST", "/sync/vald");
+      setNote(r.ok ? `Synced: ${r.athletesSeen} athlete${r.athletesSeen === 1 ? "" : "s"} checked, ${r.valuesWritten} reading${r.valuesWritten === 1 ? "" : "s"} saved.` : (r.error || r.skipped || "Sync failed."));
+    } catch (e: any) { setNote(e?.message ?? "Sync failed."); }
+    finally { setBusy(false); refresh(); }
+  };
+  const tone = !s ? "grey" : !s.configured ? "grey" : s.failing ? "red" : s.scheduled ? "green" : "amber";
+  const word = !s ? "…" : !s.configured ? "Not set up" : s.failing ? "Failing" : s.scheduled ? `Live · every ${s.everyMinutes} min` : "Set up, schedule off";
+  return (
+    <Panel title="VALD live sync" note="ClubOS signs in to VALD with the club's API login and pulls new jump, hamstring, speed and strength tests on its own. Read-only: nothing in VALD is changed."
+      right={<Pill tone={tone as any}>{word}</Pill>}>
+      {q.isLoading && <Loading />}
+      {q.isError && <LoadError error={q.error} onRetry={() => q.refetch()} />}
+      {s && (
+        <div className="space-y-3 text-sm" data-testid="perf-vald-sync">
+          {!s.configured ? (
+            <p className="text-muted-foreground">Waiting for the club's VALD API login. Until then, nothing is pulled from VALD.</p>
+          ) : (
+            <>
+              <p>
+                {s.lastSuccessAt ? <>Last synced <b>{ago(s.lastSuccessAt)}</b>.</> : "Not synced yet."}
+                {" "}<b>{s.athletesSeen}</b> VALD athlete{s.athletesSeen === 1 ? "" : "s"} found, <b>{s.athletesLinked}</b> matched to a squad player automatically.
+                {s.unlinkedAthletes > 0 && <> <b>{s.unlinkedAthletes}</b> still to link by hand (Dashboard → Data to fix) — we only match when the full name and date of birth both agree.</>}
+              </p>
+              {s.products.length > 0 && (
+                <ul className="text-xs space-y-0.5">
+                  {s.products.map((p) => (
+                    <li key={p.product}>
+                      <b>{PRODUCT_NAME[p.product] ?? p.product}</b>: {p.state === "error" ? <span className="text-red-700">problem — {p.note}</span> : p.state === "data" ? `${p.tests} test${p.tests === 1 ? "" : "s"} read, ${p.values} reading${p.values === 1 ? "" : "s"} saved` : "no data (the club may not have this device)"}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {s.failing && s.lastError && (
+                <p className="rounded-md border border-red-200 bg-red-50 text-red-900 px-3 py-2">Last attempt failed: {s.lastError}. Readings already saved are safe.</p>
+              )}
+              <div className="flex flex-wrap items-center gap-3">
+                <Button onClick={syncNow} disabled={busy} className="min-h-[44px]">{busy ? "Syncing…" : "Sync now"}</Button>
+                {note && <span className="text-muted-foreground">{note}</span>}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 const STATE_WORD = { built: "Built", import: "CSV import", planned: "Not connected" } as const;
 const STATE_TONE = { built: "green", import: "blue", planned: "grey" } as const;
 const GROUPS: { key: SourceRow["priority"]; title: string; note: string }[] = [
@@ -85,6 +149,7 @@ export default function Sources() {
     <div className="space-y-5 min-w-0">
       <PageHead title="Data sources" blurb="Everything a professional club plugs into one player-monitoring picture, and where each one stands for South Island United." />
       <CatapultSyncPanel />
+      <ValdSyncPanel />
       {q.isLoading && <Loading />}
       {q.isError && <LoadError error={q.error} onRetry={() => q.refetch()} />}
       {d && (

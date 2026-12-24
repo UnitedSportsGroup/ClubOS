@@ -169,6 +169,7 @@ const CANARIES: Canary[] = [
   { feature: "social media labels",  path: "/api/admin/social/labels",                  expect: [401] },
   { feature: "social linkedin sign-in", path: "/api/admin/social/connect/linkedin",      expect: [401] },
   { feature: "siu performance",      path: "/api/admin/performance/catalogue",          expect: [401] },
+  { feature: "siu vald sync",        path: "/api/admin/performance/sync/vald",          expect: [401] },
   { feature: "siu athlete check-in", path: "/api/public/athlete/me",                    expect: [401] },
   { feature: "siu check-in forms",   path: "/api/admin/performance/checkins",           expect: [401] },
   { feature: "siu check-in form (player)", path: "/api/public/athlete/form",           expect: [401] },

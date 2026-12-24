@@ -529,6 +529,9 @@ app.use(attributionCookieMiddleware);
   // Catapult One → Performance Hub, every few minutes. OFF unless CATAPULT_SYNC=1.
   const { startCatapultSyncCron } = await import("./catapult-sync");
   startCatapultSyncCron();
+  // VALD (ForceDecks, NordBord, ForceFrame, SmartSpeed, DynaMo) → Performance Hub. OFF unless VALD_SYNC=1.
+  const { startValdSyncCron } = await import("./vald-sync");
+  startValdSyncCron();
   const { startTermSessionsCron } = await import("./term-sessions-cron");
   startTermSessionsCron();
 
