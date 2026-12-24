@@ -5,7 +5,7 @@
 // parent/guardian co-signature block. The archived PDF is typeset server-side
 // from the same content JSON this page renders.
 // Legal basis: Contract and Commercial Law Act 2017 (Part 4).
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SignaturePad } from "@/components/signature-pad";
 import { Loader2, CheckCircle2, ShieldCheck, AlertTriangle, X, Lock, Users } from "lucide-react";
 
@@ -161,6 +161,13 @@ export function NativeSign({ token, data }: { token: string; data: NativeSignDat
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<null | { allComplete: boolean }>(null);
+  // Someone re-opening a link they have already signed: if their agreement
+  // belongs to a programme, the useful page is the payment one.
+  const alreadySigned = (data as any)?.signer?.status === "signed";
+  useEffect(() => {
+    if (!alreadySigned) return;
+    fetch(`/api/public/agreed/${token}`).then((r) => { if (r.ok) window.location.replace(`/agreed/${token}`); }).catch(() => {});
+  }, [alreadySigned, token]);
   const [declined, setDeclined] = useState(false);
   const [showDecline, setShowDecline] = useState(false);
   const [declineReason, setDeclineReason] = useState("");
@@ -230,6 +237,9 @@ export function NativeSign({ token, data }: { token: string; data: NativeSignDat
       const res = await fetch(`/api/sign/${token}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const json = await res.json();
       if (!res.ok) setError(json.message || "Could not record your signature.");
+      // An agreement that belongs to a programme goes straight on to "thank
+      // you — here is how to pay". A full page load, so the theme is decided fresh.
+      else if (json.next) { window.location.assign(String(json.next)); return; }
       else setDone({ allComplete: !!json.allComplete });
     } catch {
       setError("Something went wrong while signing. Please try again.");

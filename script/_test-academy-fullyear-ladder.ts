@@ -1,0 +1,36 @@
+// The full-year early-bird ladder: 10% → 5% → full price, by the server's clock.
+// Run: npx tsx script/_test-academy-fullyear-ladder.ts
+import { fullYearDiscountAt, quoteAcademy, optionForGrade } from "../shared/academy";
+let pass = 0, fail = 0;
+const ok = (name: string, cond: boolean, got?: unknown) => { cond ? pass++ : (fail++, console.log("✗", name, got ?? "")); };
+const T = [{ until: "2027-01-17T23:59:59+13:00", bps: 1000 }, { until: "2027-01-31T23:59:59+13:00", bps: 500 }];
+const at = (iso: string) => fullYearDiscountAt(T, Date.parse(iso));
+ok("no tiers → null (flat 5% stays)", fullYearDiscountAt(null, Date.now()) === null && fullYearDiscountAt([], Date.now()) === null);
+ok("today → 10%", at("2026-12-24T20:00:00+13:00")?.bps === 1000);
+ok("10% names its deadline", at("2026-12-24T20:00:00+13:00")?.until === T[0].until);
+ok("10% says 5% is next", at("2026-12-24T20:00:00+13:00")?.next?.bps === 500);
+ok("17 Jan 23:59:59 NZ still 10%", at("2027-01-17T23:59:59+13:00")?.bps === 1000);
+ok("18 Jan 00:00:00 NZ → 5%", at("2027-01-18T00:00:00+13:00")?.bps === 500);
+ok("17 Jan 11:00 UTC is 18 Jan NZ → 5%", at("2027-01-17T11:00:00Z")?.bps === 500);
+ok("5% → then nothing", at("2027-01-20T09:00:00+13:00")?.next?.bps === 0);
+ok("31 Jan 23:59:59 NZ still 5%", at("2027-01-31T23:59:59+13:00")?.bps === 500);
+ok("1 Feb 00:00 NZ → 0", at("2027-02-01T00:00:00+13:00")?.bps === 0 && at("2027-02-01T00:00:00+13:00")?.until === null);
+ok("out-of-order tiers are sorted", fullYearDiscountAt([T[1], T[0]], Date.parse("2026-12-24T00:00:00Z"))?.bps === 1000);
+ok("a bad tier is dropped, not guessed", fullYearDiscountAt([{ until: "soon", bps: 1000 }, T[1]], Date.parse("2026-12-24T00:00:00Z"))?.bps === 500);
+ok("all tiers bad → null", fullYearDiscountAt([{ until: "x", bps: 1 }], 0) === null);
+const q = (bps?: number) => quoteAcademy({ termPriceCents: 83000, plan: "year", section: "core", ...(bps === undefined ? {} : { fullYearDiscountBps: bps }) });
+ok("10%: $3,320 − $332 = $2,988", q(1000).subtotalCents === 332000 && q(1000).discountCents === 33200 && q(1000).totalCents === 298800, q(1000));
+ok("5%: saves $166 → $3,154", q(500).discountCents === 16600 && q(500).totalCents === 315400);
+ok("0%: full $3,320, reason has no %", q(0).totalCents === 332000 && !q(0).reason.includes("%"));
+ok("no ladder: flat 5% as before", q().discountCents === 16600 && q().reason.includes("5% off"));
+ok("subtotal − discount = total", [0, 500, 1000].every((b) => q(b).subtotalCents - q(b).discountCents === q(b).totalCents));
+let threw = false; try { q(9000); } catch { threw = true; } ok("absurd discount refused", threw);
+ok("term plan untouched: $830", quoteAcademy({ termPriceCents: 83000, plan: "term", section: "core" }).totalCents === 83000);
+const O = [{ name: "U13–U15" }, { name: "U17" }];
+ok("U13 → U13–U15", optionForGrade(O, 13)?.name === "U13–U15");
+ok("U15 → U13–U15", optionForGrade(O, 15)?.name === "U13–U15");
+ok("U16 → U17 (older wins the tie)", optionForGrade(O, 16)?.name === "U17");
+ok("U18 → U17", optionForGrade(O, 18)?.name === "U17");
+ok("no grade, two options → family chooses", optionForGrade(O, null) === null);
+ok("one option → that one", optionForGrade([O[0]], null)?.name === "U13–U15");
+console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

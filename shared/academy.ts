@@ -317,6 +317,45 @@ export interface AcademyQuoteInput {
   /** Pre-computed pro-rata for a mid-term join (from program-pricing.quoteProgram).
    *  Only ever applied to the 'term' plan. Omit for full price. */
   proratedTermPriceCents?: number;
+  /** The full-year discount in force RIGHT NOW for a programme with dated
+   *  early-bird tiers (fullYearDiscountAt). Omit for the policy's flat 5%. */
+  fullYearDiscountBps?: number;
+}
+
+/** One step of a programme's early-bird ladder for paying the year up front.
+ *  `until` is an instant WITH its offset ("2027-01-17T23:59:59+13:00"). */
+export interface FullYearTier { until: string; bps: number }
+
+export interface FullYearDiscountNow {
+  /** Discount in force now, in basis points. 0 once every tier has passed. */
+  bps: number;
+  /** When the discount in force ends. null once every tier has passed. */
+  until: string | null;
+  /** What it drops to next, and until when (null = nothing after). */
+  next: { bps: number; until: string | null } | null;
+}
+
+/**
+ * Which full-year discount is in force at `nowMs` for a programme that carries
+ * dated tiers. Returns null when the programme has NO tiers — the caller then
+ * keeps the policy's flat 5%. A malformed tier is dropped, never guessed at.
+ * The clock is the SERVER's; the browser only ever draws the countdown.
+ */
+export function fullYearDiscountAt(tiers: unknown, nowMs: number): FullYearDiscountNow | null {
+  if (!Array.isArray(tiers) || tiers.length === 0) return null;
+  const clean = tiers
+    .map((x: any) => ({ until: String(x?.until ?? ""), bps: Number(x?.bps), at: Date.parse(String(x?.until ?? "")) }))
+    .filter((x) => Number.isFinite(x.at) && Number.isInteger(x.bps) && x.bps >= 0 && x.bps <= 5000)
+    .sort((a, b) => a.at - b.at);
+  if (clean.length === 0) return null;
+  const i = clean.findIndex((x) => nowMs <= x.at);
+  if (i === -1) return { bps: 0, until: null, next: null };
+  const after = clean[i + 1];
+  return {
+    bps: clean[i].bps,
+    until: clean[i].until,
+    next: after ? { bps: after.bps, until: after.until } : { bps: 0, until: null },
+  };
 }
 
 export interface AcademyQuote {
@@ -367,14 +406,18 @@ export function quoteAcademy(input: AcademyQuoteInput): AcademyQuote {
       );
     }
     const subtotalCents = termPriceCents * TERMS_PER_YEAR;
-    const discountCents = Math.round((subtotalCents * FULL_YEAR_DISCOUNT_BPS) / 10_000);
+    const bps = input.fullYearDiscountBps ?? FULL_YEAR_DISCOUNT_BPS;
+    if (!Number.isInteger(bps) || bps < 0 || bps > 5000) throw new Error("fullYearDiscountBps must be a whole number of basis points");
+    const discountCents = Math.round((subtotalCents * bps) / 10_000);
     return {
       plan,
       subtotalCents,
       discountCents,
       totalCents: subtotalCents - discountCents,
       termsCovered: TERMS_PER_YEAR,
-      reason: `All ${TERMS_PER_YEAR} terms paid up front — ${FULL_YEAR_DISCOUNT_BPS / 100}% off training fees`,
+      reason: bps > 0
+        ? `All ${TERMS_PER_YEAR} terms paid up front — ${bps / 100}% off training fees`
+        : `All ${TERMS_PER_YEAR} terms paid up front`,
     };
   }
 
@@ -581,4 +624,30 @@ export function validateAcademyRegistration(input: AcademyRegistrationInput): st
   }
 
   return errors;
+}
+
+
+/**
+ * Which option a player of this age GRADE belongs in, read off the option
+ * names ("U13–U15", "U17"). Inside a range → that option; otherwise the
+ * nearest one, the OLDER option winning a tie (a U16 sits with "U17", not
+ * "U13–U15"). One option → that one. No grade and several options → null, so
+ * the family chooses on the form. Never decides a price: each option's own
+ * fee does that.
+ */
+export function optionForGrade<T extends { name: string }>(options: T[], grade: number | null): T | null {
+  if (options.length === 0) return null;
+  if (options.length === 1) return options[0];
+  if (grade == null || !Number.isFinite(grade)) return null;
+  const ranged = options.map((o) => {
+    const ns = (o.name.match(/\d{1,2}/g) ?? []).map(Number);
+    return ns.length ? { o, lo: Math.min(...ns), hi: Math.max(...ns) } : null;
+  }).filter(Boolean) as Array<{ o: T; lo: number; hi: number }>;
+  if (ranged.length === 0) return null;
+  let best = ranged[0], bestD = Infinity;
+  for (const r of ranged) {
+    const d = grade < r.lo ? r.lo - grade : grade > r.hi ? grade - r.hi : 0;
+    if (d < bestD || (d === bestD && r.lo > best.lo)) { best = r; bestD = d; }
+  }
+  return best.o;
 }
