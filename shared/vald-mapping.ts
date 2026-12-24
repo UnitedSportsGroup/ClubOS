@@ -81,17 +81,28 @@ export interface SquadPerson { contactId: number; firstName: string | null; last
 export interface ValdProfile { profileId: string; givenName?: string | null; familyName?: string | null; dateOfBirth?: string | null }
 
 /**
- * The squad member this VALD profile IS, or null. Full name (case, accent and
- * spacing insensitive) AND date of birth must both match, and exactly ONE squad
- * member may match. Two matches, or none, or no date of birth on either side:
- * null — a human decides.
+ * The squad member this VALD profile IS, or null — a human decides.
+ *
+ * Full name (case, accent and spacing insensitive) must match exactly ONE squad
+ * member. Then the dates of birth decide:
+ *   both sides have one  → they must be equal (a different date = not the same person)
+ *   either side has none → the name alone is accepted ONLY when no other VALD profile
+ *                          in `allProfiles` carries that name. The SIU first-team squad
+ *                          in ClubOS holds no dates of birth (checked 24 Dec 2026), so
+ *                          demanding one linked nobody; a squad is a closed list of ~20
+ *                          adults, and the Players page can re-link a wrong one.
+ * Without `allProfiles` the strict rule applies (no date on either side = no link).
  */
-export function matchSquadMember(p: ValdProfile, squad: SquadPerson[]): number | null {
+export function matchSquadMember(p: ValdProfile, squad: SquadPerson[], allProfiles?: ValdProfile[]): number | null {
   const name = normName(`${p.givenName ?? ""} ${p.familyName ?? ""}`);
-  const dob = dobDay(p.dateOfBirth);
-  if (!name || !dob) return null;
-  const hits = squad.filter((s) => s.dob === dob && normName(`${s.firstName ?? ""} ${s.lastName ?? ""}`) === name);
-  return hits.length === 1 ? hits[0].contactId : null;
+  if (!name) return null;
+  const hits = squad.filter((s) => normName(`${s.firstName ?? ""} ${s.lastName ?? ""}`) === name);
+  if (hits.length !== 1) return null;
+  const dob = dobDay(p.dateOfBirth), theirs = hits[0].dob;
+  if (dob && theirs) return dob === theirs ? hits[0].contactId : null;
+  if (!allProfiles) return null;
+  const sameName = allProfiles.filter((o) => normName(`${o.givenName ?? ""} ${o.familyName ?? ""}`) === name);
+  return sameName.length === 1 ? hits[0].contactId : null;
 }
 
 export const profileDisplayName = (p: ValdProfile): string | null =>
@@ -104,36 +115,49 @@ const finite = (v: unknown): number | null => (typeof v === "number" && Number.i
 const measured = (v: unknown): number | null => { const n = finite(v); return n != null && n > 0 ? n : null; };
 const round = (n: number, dp = 3) => Math.round(n * 10 ** dp) / 10 ** dp;
 
-/** ForceDecks result (VALD's `definition.result` string + limb) → Hub metric. ONE line adds a metric. */
+/** One number the Hub shows. `shared/performance.ts` spreads VALD_METRICS into its catalogue. */
+export interface ValdMetric { key: string; label: string; unit: string; category: "testing"; higherIsBetter: boolean; decimals: number }
+
+/**
+ * ForceDecks: (test type, VALD result name) → Hub metric. ONE line adds a metric.
+ * Checked against the club's own account on 24 Dec 2026: whole-body results carry
+ * limb "Trial" (not "Both"), units are the ResultDefinition.resultUnit strings, and
+ * RSI comes back ×100 with resultUnitScaleFactor 0.01.
+ */
 export interface ForceDecksMapEntry {
+  testType: string;                     // TestDTO.testType, e.g. "CMJ"
   result: string;                       // TrialResultDTO.definition.result
-  limb: "Both" | "Trial" | "Left" | "Right" | "Asym";
   unit: string;                         // the ResultDefinition.resultUnit we expect; anything else is skipped
-  metricKey: string;
+  metricKey: string; label: string; outUnit: string; decimals: number;
   agg: "max" | "mean";                  // across the test's trials (reps)
 }
+export const FORCEDECKS_LIMB = "Trial";
 export const FORCEDECKS_MAP: ForceDecksMapEntry[] = [
-  // Confirmed in VALD's ForceDecks guide: resultIdString JUMP_HEIGHT, "Jump Height (Flight Time)", unit Centimeter.
-  // Bilateral metrics from the combined force carry limb "Both" (guide FAQ "What does the limb value represent").
-  { result: "JUMP_HEIGHT", limb: "Both", unit: "Centimeter", metricKey: "vald_jump_height_cm", agg: "max" },
+  { testType: "CMJ", result: "JUMP_HEIGHT", unit: "Centimeter", metricKey: "fd_cmj_height_cm", label: "Countermovement jump height (ForceDecks)", outUnit: "cm", decimals: 1, agg: "max" },
+  { testType: "CMJ", result: "RSI_MODIFIED", unit: "RSIModified", metricKey: "fd_cmj_rsi_mod", label: "Countermovement jump RSI-modified (ForceDecks)", outUnit: "m/s", decimals: 2, agg: "max" },
+  { testType: "CMJ", result: "BODYMASS_RELATIVE_TAKEOFF_POWER", unit: "WattPerKilo", metricKey: "fd_cmj_peak_power_wkg", label: "Countermovement jump peak power per kg (ForceDecks)", outUnit: "W/kg", decimals: 1, agg: "max" },
+  { testType: "SJ", result: "JUMP_HEIGHT", unit: "Centimeter", metricKey: "fd_sj_height_cm", label: "Squat jump height (ForceDecks)", outUnit: "cm", decimals: 1, agg: "max" },
+  { testType: "DJ", result: "JUMP_HEIGHT", unit: "Centimeter", metricKey: "fd_dj_height_cm", label: "Drop jump height (ForceDecks)", outUnit: "cm", decimals: 1, agg: "max" },
+  { testType: "DJ", result: "RSI", unit: "RSIModified", metricKey: "fd_dj_rsi", label: "Drop jump RSI (ForceDecks)", outUnit: "m/s", decimals: 2, agg: "max" },
 ];
 
 export interface FdTrial { results?: Array<{ resultId: number; value: number; limb?: string; definition?: { result?: string } | null }> | null }
 export interface FdDefinition { resultId: number; resultIdString?: string; resultUnit?: string; resultUnitScaleFactor?: number }
 
 /**
- * ForceDecks trials + the result definitions → readings. The value is multiplied
- * by `resultUnitScaleFactor` (VALD: "what the value must be scaled by to be in
- * the resultUnit"), and a result whose unit is not the one we mapped is skipped.
- * `unmapped` collects result names we saw but do not map, for the probe/status.
+ * ForceDecks trials + the result definitions → readings, for ONE test of `testType`.
+ * The value is multiplied by `resultUnitScaleFactor`, and a result whose unit is not
+ * the one we mapped is skipped. A test type we do not map gives nothing.
  */
-export function forcedecksReadings(trials: FdTrial[], defs: Map<number, FdDefinition>, unmapped?: Set<string>): Reading[] {
+export function forcedecksReadings(testType: string | null | undefined, trials: FdTrial[], defs: Map<number, FdDefinition>, unmapped?: Set<string>): Reading[] {
+  const mine = FORCEDECKS_MAP.filter((m) => m.testType === testType);
+  if (!mine.length) return [];
   const bucket = new Map<string, number[]>();
   for (const t of trials ?? []) {
     for (const r of t.results ?? []) {
       const name = r.definition?.result;
       if (!name) continue;
-      const entry = FORCEDECKS_MAP.find((m) => m.result === name && m.limb === r.limb);
+      const entry = r.limb === FORCEDECKS_LIMB ? mine.find((m) => m.result === name) : undefined;
       if (!entry) { unmapped?.add(name); continue; }
       const def = defs.get(r.resultId);
       if (!def || def.resultUnit !== entry.unit) continue;          // fail soft: unit not as expected
@@ -146,16 +170,16 @@ export function forcedecksReadings(trials: FdTrial[], defs: Map<number, FdDefini
     }
   }
   const out: Reading[] = [];
-  for (const m of FORCEDECKS_MAP) {
+  for (const m of mine) {
     const vals = bucket.get(m.metricKey);
     if (!vals?.length) continue;
-    const v = m.agg === "max" ? Math.max(...vals) : vals.reduce((a, b) => a + b, 0) / vals.length;
-    if (!out.some((o) => o.metricKey === m.metricKey)) out.push({ metricKey: m.metricKey, value: round(v) });
+    const v = m.agg === "max" ? Math.max(...vals) : vals.reduce((x, y) => x + y, 0) / vals.length;
+    out.push({ metricKey: m.metricKey, value: round(v) });
   }
   return out;
 }
 
-// NordBord /tests/v2 — fields confirmed in the NordBord guide + its OpenAPI TestSummary.
+// NordBord /tests/v2 — fields confirmed in the NordBord guide + its OpenAPI TestSummary. (The club had no NordBord tests on 24 Dec 2026.)
 export interface NordbordTest { testId: string; profileId: string; testDateUtc: string; modifiedDateUtc: string; testTypeName?: string | null; leftMaxForce?: number | null; rightMaxForce?: number | null; leftRepetitions?: number | null; rightRepetitions?: number | null }
 export function nordbordReadings(t: NordbordTest): Reading[] {
   const out: Reading[] = [];
@@ -167,23 +191,40 @@ export function nordbordReadings(t: NordbordTest): Reading[] {
   return out;
 }
 
-// ForceFrame /tests/v2 — fields confirmed in the ForceFrame guide. Which test types to take is the club's call (env).
-export interface ForceframeTest { testId: string; profileId: string; testDateUtc: string; modifiedDateUtc: string; testTypeName?: string | null;
+/**
+ * ForceFrame /tests/v2: one entry per test POSITION the club uses (testPositionName,
+ * read off its own account). A position not listed gives nothing. `inner`/`outer`
+ * are what VALD's inner and outer pads measure in that position.
+ */
+export interface ForceFrameMapEntry { position: string; slug: string; name: string; inner: string; outer: string }
+export const FORCEFRAME_MAP: ForceFrameMapEntry[] = [
+  { position: "Hip AD/AB - 60", slug: "hip60", name: "Hip (60°)", inner: "squeeze in", outer: "push out" },
+  { position: "Hip AD/AB - Supine (Ankle)", slug: "hip_ankle", name: "Hip (lying, at the ankle)", inner: "squeeze in", outer: "push out" },
+  { position: "Shoulder IR/ER - Supine (90 Degrees AB)", slug: "shoulder90", name: "Shoulder rotation (lying, 90°)", inner: "inner pads", outer: "outer pads" },
+  { position: "Ankle Plantar Flexion - Seated", slug: "ankle_pf", name: "Ankle push down (seated)", inner: "inner pads", outer: "outer pads" },
+];
+export interface ForceframeTest { testId: string; profileId: string; testDateUtc: string; modifiedDateUtc: string; testTypeName?: string | null; testPositionName?: string | null;
   innerLeftMaxForce?: number | null; innerRightMaxForce?: number | null; outerLeftMaxForce?: number | null; outerRightMaxForce?: number | null }
-export function forceframeReadings(t: ForceframeTest, allowedTypes: string[]): Reading[] {
-  if (!allowedTypes.map(normName).includes(normName(t.testTypeName))) return [];
+export function forceframeReadings(t: ForceframeTest): Reading[] {
+  const e = FORCEFRAME_MAP.find((m) => normName(m.position) === normName(t.testPositionName));
+  if (!e) return [];
   const pairs: Array<[string, unknown]> = [
-    ["forceframe_inner_max_left_n", t.innerLeftMaxForce], ["forceframe_inner_max_right_n", t.innerRightMaxForce],
-    ["forceframe_outer_max_left_n", t.outerLeftMaxForce], ["forceframe_outer_max_right_n", t.outerRightMaxForce],
+    [`ff_${e.slug}_inner_l_n`, t.innerLeftMaxForce], [`ff_${e.slug}_inner_r_n`, t.innerRightMaxForce],
+    [`ff_${e.slug}_outer_l_n`, t.outerLeftMaxForce], [`ff_${e.slug}_outer_r_n`, t.outerRightMaxForce],
   ];
   return pairs.flatMap(([metricKey, v]) => { const n = measured(v); return n == null ? [] : [{ metricKey, value: round(n) }]; });
 }
 
-// SmartSpeed /v1/test/tests-by-modified-date — field names from its OpenAPI (TestCursorHttpResponse_Summary).
-export interface SmartspeedSummary { id: string; profileId: string; testDateUtc: string; modifiedDateUtc: string; isValid?: boolean; testTypeName?: string | null;
-  runningSummaryFields?: { totalTimeSeconds?: number | null; velocityFields?: { peakVelocityMetersPerSecond?: number | null; distance?: number | null } | null } | null }
+// SmartSpeed /v1/test/tests-by-modified-date — field names from its OpenAPI, confirmed on the club's account.
+export interface SmartspeedSummary { id: string; profileId: string; testDateUtc: string; modifiedDateUtc: string; isValid?: boolean; testTypeName?: string | null; testName?: string | null;
+  runningSummaryFields?: { totalTimeSeconds?: number | null; velocityFields?: { peakVelocityMetersPerSecond?: number | null; distance?: number | null } | null;
+    gateSummaryFields?: Record<string, number | null | undefined> | null } | null }
 /** Straight-line sprint distances we name a metric for. A distance not in this list gets no time row. */
-export const SMARTSPEED_DISTANCES = [5, 10, 20, 30, 40] as const;
+export const SMARTSPEED_DISTANCES = [5, 10, 20, 30, 40, 100] as const;
+/** A middle gate only means a distance because of how THAT test is set up, so it is named per test. */
+export const SMARTSPEED_SPLITS: Array<{ testName: string; gate: string; distance: (typeof SMARTSPEED_DISTANCES)[number] }> = [
+  { testName: "10 & 40m Sprint (SIU Sprint Test)", gate: "cumulativeOne", distance: 10 },
+];
 export function smartspeedReadings(s: SmartspeedSummary): Reading[] {
   if (s.isValid === false) return [];
   const out: Reading[] = [];
@@ -195,25 +236,56 @@ export function smartspeedReadings(s: SmartspeedSummary): Reading[] {
   if (time != null && dist != null && (SMARTSPEED_DISTANCES as readonly number[]).includes(Math.round(dist)) && Math.abs(dist - Math.round(dist)) < 0.01) {
     out.push({ metricKey: `smartspeed_sprint_${Math.round(dist)}m_s`, value: round(time, 3) });
   }
+  for (const sp of SMARTSPEED_SPLITS) {
+    if (normName(sp.testName) !== normName(s.testName)) continue;
+    const t = measured(run?.gateSummaryFields?.[sp.gate]);
+    const key = `smartspeed_sprint_${sp.distance}m_s`;
+    if (t != null && !out.some((o) => o.metricKey === key)) out.push({ metricKey: key, value: round(t, 3) });
+  }
   return out;
 }
 
-// DynaMo /v1/test/tests-by-modified-date — repetitionTypeSummaries.{laterality, maxForceNewtons}. Movements to take: env.
-export interface DynamoTest { id: string; athleteId: string; startTimeUTC: string; modifiedDateUtc: string; testCategory?: string | null; movement?: string | null;
+/**
+ * DynaMo /v1/test/tests-by-modified-date: one entry per (body part, movement, position)
+ * the club uses. Left and right come from repetitionTypeSummaries.laterality.
+ */
+export interface DynamoMapEntry { bodyRegion: string; movement: string; position: string; slug: string; name: string }
+export const DYNAMO_MAP: DynamoMapEntry[] = [
+  { bodyRegion: "Hip", movement: "Adduction", position: "SupineKnees45Degrees", slug: "hip_add45", name: "Hip squeeze (lying, knees 45°)" },
+  { bodyRegion: "Knee", movement: "Flexion", position: "Seated", slug: "knee_flex", name: "Knee bend (seated)" },
+  { bodyRegion: "Knee", movement: "Extension", position: "Seated", slug: "knee_ext", name: "Knee straighten (seated)" },
+];
+export interface DynamoTest { id: string; athleteId: string; startTimeUTC: string; modifiedDateUtc: string; testCategory?: string | null; bodyRegion?: string | null; movement?: string | null; position?: string | null;
   repetitionTypeSummaries?: Array<{ laterality?: string | null; maxForceNewtons?: number | null }> | null }
-export function dynamoReadings(t: DynamoTest, allowedMovements: string[]): Reading[] {
+export function dynamoReadings(t: DynamoTest): Reading[] {
   if (t.testCategory !== "Strength") return [];
-  if (!allowedMovements.map(normName).includes(normName(t.movement))) return [];
+  const e = DYNAMO_MAP.find((m) => m.bodyRegion === t.bodyRegion && m.movement === t.movement && m.position === t.position);
+  if (!e) return [];
   const best = (side: string) => {
     const vals = (t.repetitionTypeSummaries ?? []).filter((s) => s.laterality === side).map((s) => measured(s.maxForceNewtons)).filter((v): v is number => v != null);
     return vals.length ? Math.max(...vals) : null;
   };
   const l = best("LeftSide"), r = best("RightSide");
   return [
-    ...(l != null ? [{ metricKey: "dynamo_max_force_left_n", value: round(l) }] : []),
-    ...(r != null ? [{ metricKey: "dynamo_max_force_right_n", value: round(r) }] : []),
+    ...(l != null ? [{ metricKey: `dynamo_${e.slug}_l_n`, value: round(l) }] : []),
+    ...(r != null ? [{ metricKey: `dynamo_${e.slug}_r_n`, value: round(r) }] : []),
   ];
 }
+
+/** Every metric the VALD sync can write, for the Hub's catalogue. */
+const T = "testing" as const;
+export const VALD_METRICS: ValdMetric[] = [
+  ...FORCEDECKS_MAP.map((m) => ({ key: m.metricKey, label: m.label, unit: m.outUnit, category: T, higherIsBetter: true, decimals: m.decimals })),
+  { key: "nordbord_max_force_left_n", label: "Nordic max force, left", unit: "N", category: T, higherIsBetter: true, decimals: 0 },
+  { key: "nordbord_max_force_right_n", label: "Nordic max force, right", unit: "N", category: T, higherIsBetter: true, decimals: 0 },
+  { key: "nordbord_imbalance_pct", label: "Nordic left–right gap", unit: "%", category: T, higherIsBetter: false, decimals: 1 },
+  ...FORCEFRAME_MAP.flatMap((e) => ([["inner", e.inner], ["outer", e.outer]] as const).flatMap(([io, word]) => ([["l", "left"], ["r", "right"]] as const).map(([lr, side]) => (
+    { key: `ff_${e.slug}_${io}_${lr}_n`, label: `${e.name} ${word}, ${side} (ForceFrame)`, unit: "N", category: T, higherIsBetter: true, decimals: 0 })))),
+  { key: "smartspeed_peak_velocity_ms", label: "Peak running speed (SmartSpeed)", unit: "m/s", category: T, higherIsBetter: true, decimals: 2 },
+  ...SMARTSPEED_DISTANCES.map((d) => ({ key: `smartspeed_sprint_${d}m_s`, label: `Sprint ${d} m`, unit: "s", category: T, higherIsBetter: false, decimals: 2 })),
+  ...DYNAMO_MAP.flatMap((e) => ([["l", "left"], ["r", "right"]] as const).map(([lr, side]) => (
+    { key: `dynamo_${e.slug}_${lr}_n`, label: `${e.name} max force, ${side} (DynaMo)`, unit: "N", category: T, higherIsBetter: true, decimals: 0 }))),
+];
 
 export const splitList = (v: string | undefined | null): string[] => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 

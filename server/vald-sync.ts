@@ -24,13 +24,12 @@
 //   VALD_BASE_<TENANTS|PROFILES|FORCEDECKS|NORDBORD|FORCEFRAME|SMARTSPEED|DYNAMO>   full base URL overrides
 //   VALD_BACKFILL_FROM=2026-01-01         first-run start (yyyy-mm-dd)
 //   VALD_PRODUCTS=forcedecks,nordbord,…   limit to some products (default all five)
-//   VALD_FORCEFRAME_TEST_TYPES            exact ForceFrame test type names to take (default none)
-//   VALD_DYNAMO_MOVEMENTS                 exact DynaMo movement names to take (default none)
+//   Which ForceDecks / ForceFrame / DynaMo tests are taken is DATA in shared/vald-mapping.ts (FORCEDECKS_MAP, FORCEFRAME_MAP, DYNAMO_MAP).
 // ─────────────────────────────────────────────────────────────────────────────
 import type { Express, Request, Response, NextFunction } from "express";
 import { pool } from "./db";
 import {
-  VALD_AUDIENCE, VALD_DEFAULT_TOKEN_URL, VALD_PRODUCTS, VALD_SOURCE, nzDay, valdAthleteKey, valdBase, valdExternalKey, valdStamp,
+  FORCEDECKS_MAP, VALD_AUDIENCE, VALD_DEFAULT_TOKEN_URL, VALD_PRODUCTS, VALD_SOURCE, nzDay, valdAthleteKey, valdBase, valdExternalKey, valdStamp,
   matchSquadMember, profileDisplayName, nextCursor, splitList, forcedecksReadings, nordbordReadings, forceframeReadings,
   smartspeedReadings, dynamoReadings,
   type FdDefinition, type NordbordTest, type ForceframeTest, type SmartspeedSummary, type DynamoTest, type Reading,
@@ -230,7 +229,7 @@ export async function runValdSync(trigger: "cron" | "manual"): Promise<ValdSyncR
             [org, VALD_SOURCE, key, profileDisplayName(p), tenant.name ? [tenant.name] : []]);
           let contactId: number | null = a.contact_id;
           if (contactId == null) {
-            const hit = matchSquadMember(p, people);
+            const hit = matchSquadMember(p, people, batch as ValdProfile[]);
             // Never link twice to one person (a unique index would refuse it), and never over a human's link.
             if (hit != null && !taken.has(hit)) {
               const r = await db.query(`update perf_athletes set contact_id = $1, linked_at = now() where id = $2 and contact_id is null`, [hit, a.id]);
@@ -264,14 +263,13 @@ export async function runValdSync(trigger: "cron" | "manual"): Promise<ValdSyncR
               for (const t of batch) {
                 tests++;
                 const a = claim(String(t.profileId)); const day = nzDay(t.recordedDateUtc);
-                if (!a || !day) continue;
+                if (!a || !day || !FORCEDECKS_MAP.some((m) => m.testType === t.testType)) continue;
                 const trials: any = await client.get("forcedecks", `/v2019q3/teams/${tenant.id}/tests/${t.testId}/trials`).catch((e) => { if (e instanceof ValdNoAccess) return null; throw e; });
-                values += await writeValues(org, a, product, String(t.testId), day, forcedecksReadings(trials ?? [], defs));
+                values += await writeValues(org, a, product, String(t.testId), day, forcedecksReadings(String(t.testType ?? ""), trials ?? [], defs));
                 await sleep(120);
               }
             }
           } else if (product === "nordbord" || product === "forceframe") {
-            const allowed = splitList(process.env.VALD_FORCEFRAME_TEST_TYPES);
             for await (const batch of pages<any>(
               async (f) => ((await client.get<any>(product, "/tests/v2", { TenantId: tenant.id, ModifiedFromUtc: f }))?.tests ?? null),
               (t) => String(t.testId), (t) => String(t.modifiedDateUtc), from,
@@ -280,7 +278,7 @@ export async function runValdSync(trigger: "cron" | "manual"): Promise<ValdSyncR
                 tests++;
                 const a = claim(String(t.profileId)); const day = nzDay(t.testDateUtc);
                 if (!a || !day) continue;
-                const readings = product === "nordbord" ? nordbordReadings(t as NordbordTest) : forceframeReadings(t as ForceframeTest, allowed);
+                const readings = product === "nordbord" ? nordbordReadings(t as NordbordTest) : forceframeReadings(t as ForceframeTest);
                 values += await writeValues(org, a, product, String(t.testId), day, readings);
               }
             }
@@ -301,7 +299,6 @@ export async function runValdSync(trigger: "cron" | "manual"): Promise<ValdSyncR
               }
             }
           } else if (product === "dynamo") {
-            const allowed = splitList(process.env.VALD_DYNAMO_MOVEMENTS);
             for await (const batch of pages<any>(
               async (f) => ((await client.get<any>("dynamo", "/v1/test/tests-by-modified-date", { TenantId: tenant.id, ModifiedFromUtc: f }))?.tests ?? null),
               (t) => String(t.id), (t) => String(t.modifiedDateUtc), from,
@@ -310,7 +307,7 @@ export async function runValdSync(trigger: "cron" | "manual"): Promise<ValdSyncR
                 tests++;
                 const a = claim(String(t.athleteId)); const day = nzDay(t.startTimeUTC);
                 if (!a || !day) continue;
-                values += await writeValues(org, a, product, String(t.id), day, dynamoReadings(t as DynamoTest, allowed));
+                values += await writeValues(org, a, product, String(t.id), day, dynamoReadings(t as DynamoTest));
               }
             }
           }

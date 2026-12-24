@@ -56,8 +56,8 @@ Only fields whose names appear in the pages/OpenAPI above. Mapping is data in `s
 | NordBord | `nordbord_imbalance_pct` (%) | **derived by us**: abs(L−R)/stronger leg |
 | SmartSpeed | `smartspeed_peak_velocity_ms` (m/s) | `runningSummaryFields.velocityFields.peakVelocityMetersPerSecond` |
 | SmartSpeed | `smartspeed_sprint_{5,10,20,30,40}m_s` (s) | `totalTimeSeconds`, only when `velocityFields.distance` is exactly one of those |
-| ForceFrame | `forceframe_{inner,outer}_max_{left,right}_n` (N) | `innerLeftMaxForce`… **only for test types named in `VALD_FORCEFRAME_TEST_TYPES`** (default none) |
-| DynaMo | `dynamo_max_force_{left,right}_n` (N) | `maxForceNewtons` per `LeftSide`/`RightSide`, **only Strength tests whose `movement` is in `VALD_DYNAMO_MOVEMENTS`** (default none) |
+| ForceFrame | `ff_<position>_{inner,outer}_{l,r}_n` (N) | max force per pad, only for the test positions listed in `FORCEFRAME_MAP` |
+| DynaMo | `dynamo_<movement>_{l,r}_n` (N) | `maxForceNewtons` per side, only Strength tests listed in `DYNAMO_MAP` |
 A value of 0, null or missing writes **no row**. An invalid SmartSpeed test (`isValid:false`) writes nothing.
 
 ## NOT CONFIRMED (the code fails soft: logs/skips, never invents)
@@ -88,3 +88,15 @@ logged; profile auto-link needs name AND date of birth to match exactly one curr
 overrides a human link; a re-pull is a retry (`perf_metric_values` unique on source + external key + metric).
 No migration needed: watermarks are `perf_sync_runs` rows (`source = 'vald:<product>'`), first run backfills from
 `VALD_BACKFILL_FROM` (default 2026-01-01), later runs re-read the last 24 h.
+
+
+## Confirmed against the club's own account (24 Dec 2026, `script/vald-probe.ts` + `script/vald-survey.ts`)
+- Region `aue` is right: token 200, 1 tenant, 25 profiles (every one has a date of birth, many are placeholders like 2000-01-xx).
+- ForceDecks whole-body results carry limb **`Trial`** (not `Both`); units are `Centimeter`, `WattPerKilo`, `RSIModified` (scale 0.01 → m/s).
+  Mapped: CMJ height / RSI-modified / peak power per kg, SJ height, DJ height + RSI. NOT mapped yet: SLJ, RSHIP, SLCMRJ, SLLAH, SLHJ, RSAIP.
+- ForceFrame positions in use: Hip AD/AB - 60, Hip AD/AB - Supine (Ankle), Shoulder IR/ER - Supine (90 Degrees AB), Ankle Plantar Flexion - Seated.
+  Which movement the inner and outer pads mean for shoulder and ankle is NOT confirmed; they are labelled "inner pads" / "outer pads".
+- SmartSpeed tests in use: 100m Sprint, 40m Sprint, 10m Sprint, "10 & 40m Sprint (SIU Sprint Test)" (first gate = 10 m, by that test's name only).
+- DynaMo in use: Hip Adduction (SupineKnees45Degrees, mostly recorded as LeftSide only), Knee Flexion and Extension (Seated).
+- NordBord: HTTP 204, no tests.
+- The SIU squad in ClubOS holds NO dates of birth, so the link rule accepts a name that is unique on both sides when a date is missing (a date that disagrees still blocks). See `matchSquadMember`.

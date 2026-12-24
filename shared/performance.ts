@@ -1,3 +1,4 @@
+import { VALD_METRICS } from "./vald-mapping";
 /**
  * SIU Performance Hub — the ONE place that knows what a metric is, where data
  * comes from, and how every derived number is worked out. Pure: no imports from
@@ -175,22 +176,7 @@ export const METRICS: MetricDef[] = [
   { key: "power_score", label: "Power score", unit: "W/kg", category: "gps", higherIsBetter: null, decimals: 1, aliases: ["power score"] },
   { key: "work_ratio", label: "Work ratio", unit: null, category: "gps", higherIsBetter: null, aliases: ["work ratio"] },
   // VALD hardware (source "vald"). Units are the ones VALD reports; see VALD.md.
-  { key: "vald_jump_height_cm", label: "Jump height (ForceDecks, flight time)", unit: "cm", category: "testing", higherIsBetter: true, decimals: 1 },
-  { key: "nordbord_max_force_left_n", label: "Nordic max force, left", unit: "N", category: "testing", higherIsBetter: true, decimals: 0 },
-  { key: "nordbord_max_force_right_n", label: "Nordic max force, right", unit: "N", category: "testing", higherIsBetter: true, decimals: 0 },
-  { key: "nordbord_imbalance_pct", label: "Nordic left–right gap", unit: "%", category: "testing", higherIsBetter: false, decimals: 1 },
-  { key: "forceframe_inner_max_left_n", label: "ForceFrame inner max force, left", unit: "N", category: "testing", higherIsBetter: true, decimals: 0 },
-  { key: "forceframe_inner_max_right_n", label: "ForceFrame inner max force, right", unit: "N", category: "testing", higherIsBetter: true, decimals: 0 },
-  { key: "forceframe_outer_max_left_n", label: "ForceFrame outer max force, left", unit: "N", category: "testing", higherIsBetter: true, decimals: 0 },
-  { key: "forceframe_outer_max_right_n", label: "ForceFrame outer max force, right", unit: "N", category: "testing", higherIsBetter: true, decimals: 0 },
-  { key: "smartspeed_peak_velocity_ms", label: "Peak running speed (SmartSpeed)", unit: "m/s", category: "testing", higherIsBetter: true, decimals: 2 },
-  { key: "smartspeed_sprint_5m_s", label: "Sprint 5 m", unit: "s", category: "testing", higherIsBetter: false, decimals: 2 },
-  { key: "smartspeed_sprint_10m_s", label: "Sprint 10 m", unit: "s", category: "testing", higherIsBetter: false, decimals: 2 },
-  { key: "smartspeed_sprint_20m_s", label: "Sprint 20 m", unit: "s", category: "testing", higherIsBetter: false, decimals: 2 },
-  { key: "smartspeed_sprint_30m_s", label: "Sprint 30 m", unit: "s", category: "testing", higherIsBetter: false, decimals: 2 },
-  { key: "smartspeed_sprint_40m_s", label: "Sprint 40 m", unit: "s", category: "testing", higherIsBetter: false, decimals: 2 },
-  { key: "dynamo_max_force_left_n", label: "DynaMo max force, left", unit: "N", category: "testing", higherIsBetter: true, decimals: 0 },
-  { key: "dynamo_max_force_right_n", label: "DynaMo max force, right", unit: "N", category: "testing", higherIsBetter: true, decimals: 0 },
+  ...VALD_METRICS,
   // Wearables
   { key: "recovery_pct", label: "Recovery", unit: "%", category: "wearable", higherIsBetter: true, aliases: ["recovery", "recovery score", "recovery pct"] },
   { key: "hrv_ms", label: "HRV", unit: "ms", category: "wearable", higherIsBetter: true, aliases: ["hrv", "heart rate variability", "rmssd"] },

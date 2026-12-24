@@ -40,7 +40,14 @@ ok("name alone never links (wrong dob)", V.matchSquadMember(p("Ana", "Müller", 
 ok("dob alone never links (wrong name)", V.matchSquadMember(p("Anna", "Müller", "2001-04-09T00:00:00.000Z"), squad) === null);
 ok("two squad matches = no link", V.matchSquadMember(p("Sam", "Lee", "2000-01-01T00:00:00.000Z"), squad) === null);
 ok("no dob on VALD side = no link", V.matchSquadMember(p("Ana", "Müller", null), squad) === null);
-ok("no dob on squad side = no link", V.matchSquadMember(p("Tui", "Ngata", "2002-02-02T00:00:00.000Z"), squad) === null);
+ok("no dob on squad side = no link (strict, no profile list)", V.matchSquadMember(p("Tui", "Ngata", "2002-02-02T00:00:00.000Z"), squad) === null);
+{
+  const tui = p("Tui", "Ngata", "2002-02-02T00:00:00.000Z"), ana = p("Ana", "Müller", "2001-04-10T00:00:00.000Z");
+  ok("no dob on the squad side + a name only one VALD profile has = link", V.matchSquadMember(tui, squad, [tui, ana]) === squad.find((s) => s.firstName === "Tui")!.contactId);
+  ok("…but two VALD profiles with that name = no link", V.matchSquadMember(tui, squad, [tui, p("tui", "ngata", null)]) === null);
+  ok("a date of birth that disagrees still blocks the link", V.matchSquadMember(ana, squad, [tui, ana]) === null);
+  ok("two squad players of that name still = no link", V.matchSquadMember(p("Sam", "Lee", null), squad, [p("Sam", "Lee", null)]) === null);
+}
 ok("dob read on its parts", V.dobDay("2001-04-09T00:00:00.000Z") === "2001-04-09" && V.dobDay(null) === null);
 
 // ── NordBord (docs example values)
@@ -51,12 +58,13 @@ ok("imbalance = |L−R| / stronger", nbr.find((r) => r.metricKey === "nordbord_i
 ok("a leg with 0 force is not measured: no row, no imbalance", V.nordbordReadings({ ...nb, leftMaxForce: 0 }).map((r) => r.metricKey).join() === "nordbord_max_force_right_n");
 ok("nulls give nothing", V.nordbordReadings({ ...nb, leftMaxForce: null, rightMaxForce: undefined }).length === 0);
 
-// ── ForceFrame: only test types the club names
-const ff: V.ForceframeTest = { testId: "t", profileId: "p", testDateUtc: "2023-01-25T00:00:00.000Z", modifiedDateUtc: "2023-10-02T03:32:13.5367851Z", testTypeName: "Ankle IN/EV",
+// ── ForceFrame: only the test positions in FORCEFRAME_MAP
+const ff: V.ForceframeTest = { testId: "t", profileId: "p", testDateUtc: "2023-01-25T00:00:00.000Z", modifiedDateUtc: "2023-10-02T03:32:13.5367851Z", testTypeName: "Hip AD/AB", testPositionName: "Hip AD/AB - 60",
   innerLeftMaxForce: 326, innerRightMaxForce: 320, outerLeftMaxForce: 0, outerRightMaxForce: 386 };
-ok("ForceFrame takes nothing unless the type is allowed", V.forceframeReadings(ff, []).length === 0);
-ok("an allowed type is matched loosely on case", V.forceframeReadings(ff, ["ankle in/ev"]).length === 3);
-ok("ForceFrame 0 = not measured", !V.forceframeReadings(ff, ["Ankle IN/EV"]).some((r) => r.metricKey === "forceframe_outer_max_left_n"));
+ok("ForceFrame takes nothing for a position we do not map", V.forceframeReadings({ ...ff, testPositionName: "Knee Extension - Prone" }).length === 0);
+ok("a mapped position is matched loosely on case", V.forceframeReadings({ ...ff, testPositionName: "hip ad/ab - 60" }).length === 3);
+ok("ForceFrame keys carry the position", V.forceframeReadings(ff).map((r) => r.metricKey).join() === "ff_hip60_inner_l_n,ff_hip60_inner_r_n,ff_hip60_outer_r_n");
+ok("two positions never share a metric", new Set(V.FORCEFRAME_MAP.map((e) => e.slug)).size === V.FORCEFRAME_MAP.length);
 
 // ── SmartSpeed (fields from the OpenAPI)
 const ss: V.SmartspeedSummary = { id: "s", profileId: "p", testDateUtc: "2026-02-01T01:00:00Z", modifiedDateUtc: "2026-02-01T01:05:00Z", isValid: true,
@@ -65,25 +73,35 @@ ok("SmartSpeed 10 m sprint → time + peak speed", V.smartspeedReadings(ss).map(
 ok("an odd distance gets no time row", !V.smartspeedReadings({ ...ss, runningSummaryFields: { ...ss.runningSummaryFields, velocityFields: { ...ss.runningSummaryFields!.velocityFields, distance: 12.4 } } }).some((r) => r.metricKey.includes("sprint")));
 ok("an invalid test gives nothing", V.smartspeedReadings({ ...ss, isValid: false }).length === 0);
 
-// ── DynaMo (docs example)
-const dy: V.DynamoTest = { id: "d", athleteId: "p", startTimeUTC: "2024-09-04T05:01:48.60773Z", modifiedDateUtc: "2024-09-04T05:02:00Z", testCategory: "Strength", movement: "Flexion",
-  repetitionTypeSummaries: [{ laterality: "LeftSide", maxForceNewtons: 84 }, { laterality: "RightSide", maxForceNewtons: 73.1 }] };
-ok("DynaMo takes nothing unless the movement is allowed", V.dynamoReadings(dy, []).length === 0);
-ok("DynaMo allowed movement → left and right peak force", V.dynamoReadings(dy, ["flexion"]).map((r) => `${r.metricKey}=${r.value}`).join() === "dynamo_max_force_left_n=84,dynamo_max_force_right_n=73.1");
-ok("DynaMo range-of-motion tests are not strength", V.dynamoReadings({ ...dy, testCategory: "RangeofMotion" }, ["Flexion"]).length === 0);
+// ── SmartSpeed: a middle gate means a distance only for the named test
+const siu: V.SmartspeedSummary = { ...ss, testName: "10 & 40m Sprint (SIU Sprint Test)", runningSummaryFields: { totalTimeSeconds: 4.919, velocityFields: { peakVelocityMetersPerSecond: 9.107, distance: 40 }, gateSummaryFields: { cumulativeOne: 1.625, cumulativeTwo: 4.919, cumulativeThree: 0 } } };
+ok("SIU sprint test → 10 m split, 40 m time, peak speed", V.smartspeedReadings(siu).map((r) => `${r.metricKey}=${r.value}`).sort().join() === "smartspeed_peak_velocity_ms=9.11,smartspeed_sprint_10m_s=1.625,smartspeed_sprint_40m_s=4.919");
+ok("another 40 m test's first gate is NOT called 10 m", !V.smartspeedReadings({ ...siu, testName: "40m Sprint" }).some((r) => r.metricKey === "smartspeed_sprint_10m_s"));
+ok("100 m has a metric", V.smartspeedReadings({ ...ss, runningSummaryFields: { totalTimeSeconds: 12.4, velocityFields: { distance: 100 } } })[0]?.metricKey === "smartspeed_sprint_100m_s");
 
-// ── ForceDecks: trials + definitions (guide's shapes)
-const defs = new Map<number, V.FdDefinition>([[6553607, { resultId: 6553607, resultIdString: "JUMP_HEIGHT", resultUnit: "Centimeter", resultUnitScaleFactor: 1 }]]);
-const trial = (value: number, limb = "Both", name = "JUMP_HEIGHT") => ({ results: [{ resultId: 6553607, value, limb, definition: { result: name } }, { resultId: 13500417, value: 0.07, limb: "Trial", definition: { result: "BAL_COP_TOTAL_EXCURSION" } }] });
+// ── DynaMo: only (body part, movement, position) in DYNAMO_MAP
+const dy: V.DynamoTest = { id: "d", athleteId: "p", startTimeUTC: "2024-09-04T05:01:48.60773Z", modifiedDateUtc: "2024-09-04T05:02:00Z", testCategory: "Strength", bodyRegion: "Knee", movement: "Flexion", position: "Seated",
+  repetitionTypeSummaries: [{ laterality: "LeftSide", maxForceNewtons: 84 }, { laterality: "RightSide", maxForceNewtons: 73.1 }, { laterality: "RightSide", maxForceNewtons: 70 }] };
+ok("DynaMo takes nothing for a movement we do not map", V.dynamoReadings({ ...dy, bodyRegion: "Shoulder" }).length === 0);
+ok("DynaMo takes nothing for another position of a mapped movement", V.dynamoReadings({ ...dy, position: "Supine45DegreeKneeFlexion" }).length === 0);
+ok("DynaMo mapped movement → best left and right", V.dynamoReadings(dy).map((r) => `${r.metricKey}=${r.value}`).join() === "dynamo_knee_flex_l_n=84,dynamo_knee_flex_r_n=73.1");
+ok("DynaMo range-of-motion tests are not strength", V.dynamoReadings({ ...dy, testCategory: "RangeofMotion" }).length === 0);
+
+// ── ForceDecks: trials + definitions (shapes read off the club's account)
+const defs = new Map<number, V.FdDefinition>([[6553607, { resultId: 6553607, resultIdString: "JUMP_HEIGHT", resultUnit: "Centimeter", resultUnitScaleFactor: 1 }],
+  [6553698, { resultId: 6553698, resultIdString: "RSI_MODIFIED", resultUnit: "RSIModified", resultUnitScaleFactor: 0.01 }]]);
+const trial = (value: number, limb = "Trial", name = "JUMP_HEIGHT") => ({ results: [{ resultId: 6553607, value, limb, definition: { result: name } }, { resultId: 6553698, value: value + 10, limb: "Trial", definition: { result: "RSI_MODIFIED" } }, { resultId: 13500417, value: 0.07, limb: "Trial", definition: { result: "BAL_COP_TOTAL_EXCURSION" } }] });
 const unmapped = new Set<string>();
-const fd = V.forcedecksReadings([trial(32.1), trial(35.4), trial(0)], defs, unmapped);
-ok("ForceDecks jump height = best of the trials", fd.length === 1 && fd[0].metricKey === "vald_jump_height_cm" && fd[0].value === 35.4, fd);
+const fd = V.forcedecksReadings("CMJ", [trial(32.1), trial(35.4), trial(0)], defs, unmapped);
+ok("CMJ height = best of the trials", fd.find((r) => r.metricKey === "fd_cmj_height_cm")?.value === 35.4, fd);
+ok("RSI-modified is scaled ×0.01 to m/s", fd.find((r) => r.metricKey === "fd_cmj_rsi_mod")?.value === 0.454, fd);
 ok("a result we do not map is reported, not invented", unmapped.has("BAL_COP_TOTAL_EXCURSION"));
-ok("only the Both limb counts", V.forcedecksReadings([trial(40, "Left")], defs).length === 0);
-ok("a unit we did not expect is skipped", V.forcedecksReadings([trial(35)], new Map([[6553607, { ...defs.get(6553607)!, resultUnit: "Meter" }]])).length === 0);
-ok("no definition = no guess", V.forcedecksReadings([trial(35)], new Map()).length === 0);
-ok("the scale factor is applied", V.forcedecksReadings([trial(0.35)], new Map([[6553607, { ...defs.get(6553607)!, resultUnitScaleFactor: 100 }]]))[0]?.value === 35);
-ok("no trials = no readings", V.forcedecksReadings([], defs).length === 0);
+ok("the same result on a squat jump is its own metric", V.forcedecksReadings("SJ", [trial(30)], defs).map((r) => r.metricKey).join() === "fd_sj_height_cm");
+ok("a test type we do not map gives nothing", V.forcedecksReadings("SLJ", [trial(30)], defs).length === 0);
+ok("only the whole-body (Trial) limb counts", !V.forcedecksReadings("CMJ", [trial(40, "Left")], defs).some((r) => r.metricKey === "fd_cmj_height_cm"));
+ok("a unit we did not expect is skipped", !V.forcedecksReadings("CMJ", [trial(35)], new Map([[6553607, { ...defs.get(6553607)!, resultUnit: "Meter" }]])).some((r) => r.metricKey === "fd_cmj_height_cm"));
+ok("no definition = no guess", V.forcedecksReadings("CMJ", [trial(35)], new Map()).length === 0);
+ok("no trials = no readings", V.forcedecksReadings("CMJ", [], defs).length === 0);
 
 // ── cursor paging
 const page = [{ id: "a", modified: "2026-01-01T00:00:00.1000000Z" }, { id: "b", modified: "2026-01-01T00:00:00.200Z" }];
@@ -91,12 +109,11 @@ ok("cursor = newest modified in the page", V.nextCursor(new Set(), page) === "20
 ok("a page of already-seen ids stops the loop", V.nextCursor(new Set(["a", "b"]), page) === null);
 
 // ── catalogue: every metric the mapping can emit exists
-const emitted = new Set<string>([...V.FORCEDECKS_MAP.map((m) => m.metricKey), ...V.SMARTSPEED_DISTANCES.map((d) => `smartspeed_sprint_${d}m_s`),
-  "nordbord_max_force_left_n", "nordbord_max_force_right_n", "nordbord_imbalance_pct", "smartspeed_peak_velocity_ms",
-  "forceframe_inner_max_left_n", "forceframe_inner_max_right_n", "forceframe_outer_max_left_n", "forceframe_outer_max_right_n", "dynamo_max_force_left_n", "dynamo_max_force_right_n"]);
+const emitted = new Set<string>(V.VALD_METRICS.map((m) => m.key));
+ok("no VALD metric key is listed twice", emitted.size === V.VALD_METRICS.length);
 ok("every emitted metric is in the Hub catalogue", [...emitted].every((k) => !!metricByKey(k)), [...emitted].filter((k) => !metricByKey(k)));
 ok("every catalogue metric key is the safe shape the DB demands", METRICS.every((m) => /^[a-z0-9_]+$/.test(m.key)));
-ok("every readings emitter's keys are in the catalogue", [...nbr, ...V.smartspeedReadings(ss), ...fd].every((r) => !!metricByKey(r.metricKey)));
+ok("every readings emitter's keys are in the catalogue", [...nbr, ...V.smartspeedReadings(siu), ...fd, ...V.forceframeReadings(ff), ...V.dynamoReadings(dy)].every((r) => !!metricByKey(r.metricKey)));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
