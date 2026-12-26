@@ -382,8 +382,11 @@ export interface AcademyQuote {
  *  Pass `termNumber = null` (no term bound) to keep the year plan available — an
  *  unbound programme has no season to be late for.
  */
-export function fullYearAvailable(section: AcademySection, termNumber?: number | null): boolean {
-  if (section !== "core") return false;
+export function fullYearAvailable(section: AcademySection, termNumber?: number | null, ownLadder = false): boolean {
+  // A programme that carries its OWN dated early-bird ladder has been given the
+  // year-up-front plan on purpose (2027: Technification, by the club's decision
+  // of 27 Dec 2026), so the policy's "training fees only" default does not apply.
+  if (section !== "core" && !ownLadder) return false;
   if (termNumber === null || termNumber === undefined) return true;
   return termNumber === 1;
 }
@@ -399,7 +402,7 @@ export function quoteAcademy(input: AcademyQuoteInput): AcademyQuote {
   }
 
   if (plan === "year") {
-    if (!fullYearAvailable(section)) {
+    if (!fullYearAvailable(section, undefined, input.fullYearDiscountBps !== undefined)) {
       throw new Error(
         "Full-year payment is only available for core academy programmes " +
           "(the policy's 5% discount excludes Technification, Goalkeeper and holiday programmes).",

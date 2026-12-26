@@ -2978,6 +2978,12 @@ export async function registerRoutes(
    * The term's progress is still read either way, because a FINISHED term must
    * still refuse to sell. Returns null when the term has ended.
    */
+  /** A programme with its own dated early-bird tiers sells the year up front
+   *  whatever its section (see fullYearAvailable). */
+  function academyHasOwnLadder(program: any): boolean {
+    return Array.isArray(program?.fullYearDiscountTiers) && program.fullYearDiscountTiers.length > 0;
+  }
+
   function academyQuoteFor(
     program: any,
     term: any | null,
@@ -3059,7 +3065,7 @@ export async function registerRoutes(
       // `invited` = the caller holds a SIGNED agreement for this programme — the
       // way into a programme that is closed to the public (see academyAgreementFor).
       registrationOpen: (Boolean(p.registrationOpen) || invited) && sellable.length > 0 && !termEnded,
-      allowFullYear: academyFullYearAvailable(section, term?.termNumber ?? null),
+      allowFullYear: academyFullYearAvailable(section, term?.termNumber ?? null, academyHasOwnLadder(p)),
       options: sellable.map((o) => ({
         id: o.id,
         name: o.name,
@@ -3363,7 +3369,7 @@ export async function registerRoutes(
       if (!option) return res.status(400).json({ message: "Choose which programme option you're registering for." });
 
       const term = await academyTermFor(program);
-      if (plan === "year" && !academyFullYearAvailable(section, term?.termNumber ?? null)) {
+      if (plan === "year" && !academyFullYearAvailable(section, term?.termNumber ?? null, academyHasOwnLadder(program))) {
         return res.status(400).json({
           message:
             section === "additional"
@@ -5798,7 +5804,7 @@ export async function registerRoutes(
         return res.status(400).json({ message: "That term does not belong to this programme's workspace." });
       }
       const plan: "term" | "year" = req.query.plan === "year" ? "year" : "term";
-      const allowFullYear = academyFullYearAvailable(section, term?.termNumber ?? null);
+      const allowFullYear = academyFullYearAvailable(section, term?.termNumber ?? null, academyHasOwnLadder(program));
 
       const optionId = req.query.programOptionId ? Number(req.query.programOptionId) : null;
       const option = optionId != null
@@ -6112,7 +6118,7 @@ export async function registerRoutes(
         if (askedTermId != null && !(await academyTermsFor(program)).some((t: any) => t.id === askedTermId)) {
           return res.status(400).json({ message: "The office can only register for the term running now or the next one." });
         }
-        if (plan === "year" && !academyFullYearAvailable(section, term?.termNumber ?? null)) {
+        if (plan === "year" && !academyFullYearAvailable(section, term?.termNumber ?? null, academyHasOwnLadder(program))) {
           return res.status(400).json({ message: "The full-year plan isn't available for this programme right now — it's charged per term." });
         }
 
@@ -19156,7 +19162,7 @@ export async function registerRoutes(
       const option: any = academyOptionForGrade(options as any[], grade);
       const quote = (plan: "term" | "year") => {
         if (!option) return null;
-        if (plan === "year" && !academyFullYearAvailable(section, term?.termNumber ?? null)) return null;
+        if (plan === "year" && !academyFullYearAvailable(section, term?.termNumber ?? null, academyHasOwnLadder(program))) return null;
         try { return academyQuoteFor(program, term, section, option.fullPriceCents, plan); } catch { return null; }
       };
       const playerName = String(fd.player_name || signer.signatureName || signer.name || "").trim();

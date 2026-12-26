@@ -106,6 +106,10 @@ interface Quote {
   reason: string;
   /** Full-year plan: the discount in force, in basis points (1000 = 10%). */
   discountBps?: number | null;
+  /** Full-year plan with a dated early-bird ladder: when the discount in force
+   *  ends, and what it drops to afterwards. The SERVER's clock decides. */
+  discountUntil?: string | null;
+  discountNext?: { bps: number; until: string | null } | null;
   /** Pro-rata, present on 'term' quotes when the programme is bound to a term. */
   sessionsRemaining?: number | null;
   totalSessions?: number | null;
@@ -225,6 +229,13 @@ const EMPTY_GUARDIAN: GuardianForm = {
 };
 const EMPTY_EMERGENCY: EmergencyForm = { name: "", phone: "" };
 /** " (10%)" for a full-year quote, read off the quote — never a number typed here. */
+/** "Sun 17 Jan, 11:59pm" in NZ time, from an instant with its offset. */
+const untilLabel = (iso: string) => {
+  const d = new Date(iso);
+  const day = new Intl.DateTimeFormat("en-NZ", { timeZone: "Pacific/Auckland", weekday: "short", day: "numeric", month: "short" }).format(d).replace(",", "");
+  const time = new Intl.DateTimeFormat("en-NZ", { timeZone: "Pacific/Auckland", hour: "numeric", minute: "2-digit", hour12: true }).format(d).replace(/\s/g, "").toLowerCase();
+  return `${day}, ${time}`;
+};
 const pctOf = (q: { discountBps?: number | null } | null | undefined) => (q?.discountBps ? ` (${q.discountBps / 100}%)` : "");
 /** The signing token of a family's signed player agreement, when they arrived from it. */
 const agreementToken = () => {
@@ -1927,6 +1938,17 @@ function ChooseStep({
                           <span className="ml-2 text-[12px] font-semibold" style={{ color: BRAND.goldBright }}>save {money(q.discountCents)}{pctOf(q)}</span>
                         )}
                       </div>
+                    )}
+                    {p === "year" && q?.discountUntil && (q.discountBps ?? 0) > 0 && (
+                      <div className="mt-1.5 text-[12px] leading-snug" style={{ color: BRAND.goldBright }} data-testid="year-earlybird">
+                        {q.discountBps! / 100}% off until {untilLabel(q.discountUntil)}
+                        {q.discountNext && q.discountNext.bps > 0 && q.discountNext.until
+                          ? `, then ${q.discountNext.bps / 100}% until ${untilLabel(q.discountNext.until)}`
+                          : ", then full price"}
+                      </div>
+                    )}
+                    {p === "term" && programme.allowFullYear && (
+                      <div className="mt-1.5 text-[12px] leading-snug" style={{ color: BRAND.mute }}>Full price, one term at a time</div>
                     )}
                     {/* Only claim "you only pay for what's left" when a pro-rata
                         discount was ACTUALLY applied. Inside a programme's
