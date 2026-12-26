@@ -77,7 +77,8 @@ const get = async (path: string) => { const r = await fetch(BASE + path); return
     ok("every term quote is $830", (open.body?.quotes ?? []).filter((q: any) => q.plan === "term").every((q: any) => q.totalCents === 83000));
     const pre = await get(`/api/public/academy/programmes/pre-academy-u9-u12`);
     const preYear = (pre.body?.quotes ?? []).find((q: any) => q.plan === "year");
-    ok("Pre-Academy untouched (no ladder; 5% only if its year plan is on)", !preYear || preYear.discountBps === 500, preYear);
+    // Since 27 Dec 2026 Pre-Academy carries the same early-bird ladder as the Academy.
+    ok("Pre-Academy year quote follows the same ladder as the Academy", !!preYear && preYear.discountBps === expectBps && preYear.subtotalCents === 168000, preYear);
 
     // ── the pages, in a real browser ──
     browser = await puppeteer.launch({ executablePath: CHROME, headless: "new" as any, args: ["--no-sandbox"] });
