@@ -236,6 +236,7 @@ const STORE_CHILDREN = [
 // SIU Performance Hub (2026-11-14) — one tab slug, each area its own URL.
 const PERFORMANCE_CHILDREN = [
   { tab: "performance", title: "Check-ins", url: "/admin/performance/checkins", icon: PerfClipboard },
+  { tab: "performance", title: "Daily sheet", url: "/admin/performance/daily", icon: PerfClipboard },
   { tab: "performance", title: "Players", url: "/admin/performance/players", icon: Users },
   { tab: "performance", title: "Wellness", url: "/admin/performance/wellness", icon: PerfHeartPulse },
   { tab: "performance", title: "Load & GPS", url: "/admin/performance/load", icon: PerfGauge },

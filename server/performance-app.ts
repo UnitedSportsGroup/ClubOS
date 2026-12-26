@@ -64,7 +64,7 @@ export function registerPerformanceAppRoutes(app: Express, d: AppDeps) {
           await pool.query(`
             insert into perf_metric_values (organization_id, contact_id, observed_on, metric_key, value, source, external_key)
             values ($1,$2,$3,$4,$5,'player_app',$6)
-            on conflict (organization_id, source, external_key, metric_key) do update set value = excluded.value, updated_at = now()`,
+            on conflict (organization_id, source, external_key, metric_key) do update set value = excluded.value, entered_by = null, updated_at = now()`,
             [a.org, a.contactId, today, w.key, w.value, ext]);
         }
       }

@@ -3,7 +3,7 @@ import { useLocation } from "wouter";
 import { Check, Share, X, Loader2 } from "lucide-react";
 import { answerText, liveQuestions, type Answers, type FormDef } from "@shared/perf-forms";
 import { AnswerList, CheckInForm } from "@/components/performance/checkin-form";
-import { PLAYER_MEASURES, parseMeasure, type Measures } from "@shared/perf-squad";
+import { PLAYER_MEASURES, parseMeasure, type Measures, type MeasureField } from "@shared/perf-squad";
 
 // SIU Performance Hub, the player's phone. Public routes, cookie session.
 // Plain fetch with credentials: these are NOT admin routes, no workspace header.
@@ -17,6 +17,7 @@ interface Me {
   todayCheckIn: CheckIn | null; history: { date: string; score: number | null; sleepHours: number | null }[];
   rpe: { date: string; kind: string; rpe: number; minutes: number | null }[]; streak: number;
   role?: "player" | "staff"; measures?: Measures; checkedIn?: boolean;
+  machine?: { label: string; value: number; unit: string | null; date: string }[];
 }
 
 async function call(path: string, method: "GET" | "POST", body?: unknown): Promise<{ status: number; data: any }> {
@@ -353,39 +354,71 @@ function CheckInHistory({ def, history }: { def: FormDef; history: { date: strin
   );
 }
 
-/** Today's list beside the check-in: weight before and after training, knee to wall left and right. */
+/** Today's jobs in the order the day runs: the check-in in the morning, knee to wall and weight before
+ *  training, weight after, and the tests staff run on the machines (those arrive by themselves). */
+const STEPS: { title: string; when: string; fields: MeasureField[]; hint?: string }[] = [
+  { title: "Before training", when: "At the training ground", fields: ["ktwLeft", "ktwRight", "weightPre"],
+    hint: "Knee to wall: foot flat, heel down, knee touching the wall. Slide the foot back as far as you can with the heel still down, then measure big toe to wall in centimetres. Do both sides." },
+  { title: "After training", when: "Straight after, before you drink or shower", fields: ["weightPost"] },
+];
 function TodayList({ me, onSaved }: { me: Me; onSaved: () => void }) {
   const saved = me.measures ?? { weightPre: null, weightPost: null, ktwLeft: null, ktwRight: null };
-  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(PLAYER_MEASURES.map((m) => [m.field, saved[m.field] == null ? "" : String(saved[m.field])])));
-  const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const dirty = PLAYER_MEASURES.some((m) => vals[m.field] !== (saved[m.field] == null ? "" : String(saved[m.field])));
-  const save = async () => {
-    setMsg(null);
-    for (const m of PLAYER_MEASURES) { const r = parseMeasure(m.field, vals[m.field]); if ("error" in r) { setMsg({ kind: "err", text: r.error }); return; } }
-    setBusy(true);
+  const str = (f: MeasureField) => (saved[f] == null ? "" : String(saved[f]));
+  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(PLAYER_MEASURES.map((m) => [m.field, str(m.field)])));
+  const [busy, setBusy] = useState<number | null>(null); const [msg, setMsg] = useState<{ step: number; kind: "ok" | "err"; text: string } | null>(null);
+  const save = async (i: number) => {
+    const fields = STEPS[i].fields; setMsg(null);
+    for (const f of fields) { const r = parseMeasure(f, vals[f]); if ("error" in r) { setMsg({ step: i, kind: "err", text: r.error }); return; } }
+    setBusy(i);
     try {
-      const r = await call("/measure", "POST", Object.fromEntries(PLAYER_MEASURES.map((m) => [m.field, vals[m.field]])));
-      if (r.status === 200) { setMsg({ kind: "ok", text: "Saved." }); onSaved(); } else setMsg({ kind: "err", text: r.data?.message ?? "Could not save. Try again." });
-    } catch { setMsg({ kind: "err", text: "No connection. Try again." }); }
-    setBusy(false);
+      const r = await call("/measure", "POST", Object.fromEntries(fields.map((f) => [f, vals[f]])));
+      if (r.status === 200) { setMsg({ step: i, kind: "ok", text: "Saved." }); onSaved(); } else setMsg({ step: i, kind: "err", text: r.data?.message ?? "Could not save. Try again." });
+    } catch { setMsg({ step: i, kind: "err", text: "No connection. Try again." }); }
+    setBusy(null);
   };
-  const tick = (done: boolean) => <span aria-hidden className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full" style={{ background: done ? "#8FC99B" : "transparent", border: `1px solid ${done ? "#8FC99B" : C.line}`, color: "#000" }}>{done ? <Check size={13} /> : null}</span>;
+  const tick = (done: boolean) => <span aria-hidden className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full" style={{ background: done ? "#8FC99B" : "transparent", border: `1px solid ${done ? "#8FC99B" : C.line}`, color: "#000" }}>{done ? <Check size={14} /> : null}</span>;
+  const head = (done: boolean, title: string, when: string) => (
+    <div className="flex items-center gap-3">{tick(done)}<div className="min-w-0"><div className="font-semibold">{title}</div><div className="text-xs" style={{ color: C.mute }}>{when}</div></div></div>
+  );
+  const machine = me.machine ?? [];
+  const jobs = 1 + STEPS.length; const doneJobs = (me.checkedIn ? 1 : 0) + STEPS.filter((s) => s.fields.every((f) => saved[f] != null)).length;
   return (
-    <Card title="Today's list">
-      <ul className="space-y-3 text-sm">
-        <li className="flex items-center gap-3">{tick(!!me.checkedIn)}<span>Daily check-in</span><span className="ml-auto" style={{ color: C.mute }}>{me.checkedIn ? "Done" : "Below"}</span></li>
-        {PLAYER_MEASURES.map((m) => (
-          <li key={m.field} className="flex items-center gap-3">
-            {tick(saved[m.field] != null)}
-            <label htmlFor={`m-${m.field}`} className="min-w-0 flex-1">{m.label}</label>
-            <input id={`m-${m.field}`} inputMode="decimal" value={vals[m.field]} onChange={(e) => { setMsg(null); setVals((v) => ({ ...v, [m.field]: e.target.value })); }}
-              placeholder={m.unit} className="h-11 w-24 rounded-xl px-3 text-right text-base" style={{ background: "#000", border: `1px solid ${C.line}`, color: C.ink }} data-testid={`measure-${m.field}`} />
-            <span className="w-6 text-xs" style={{ color: C.mute }}>{m.unit}</span>
-          </li>
-        ))}
+    <Card title={`Today's list · ${doneJobs} of ${jobs} done`}>
+      <ul className="text-sm" data-testid="today-list">
+        <li className="pb-4">{head(!!me.checkedIn, "Daily check-in", me.checkedIn ? "Done this morning" : "First thing in the morning. The form is below.")}</li>
+        {STEPS.map((s, i) => {
+          const done = s.fields.every((f) => saved[f] != null); const dirty = s.fields.some((f) => vals[f] !== str(f));
+          return (
+            <li key={s.title} className="border-t py-4" style={{ borderColor: C.line }}>
+              {head(done, s.title, s.when)}
+              <div className="mt-3 space-y-3 pl-9">
+                {s.fields.map((f) => { const m = PLAYER_MEASURES.find((x) => x.field === f)!; return (
+                  <div key={f} className="flex items-center gap-3">
+                    <label htmlFor={`m-${f}`} className="min-w-0 flex-1">{m.label}</label>
+                    <input id={`m-${f}`} inputMode="decimal" value={vals[f]} onChange={(e) => { setMsg(null); setVals((v) => ({ ...v, [f]: e.target.value })); }}
+                      placeholder={m.unit} className="h-11 w-24 rounded-xl px-3 text-right text-base" style={{ background: "#000", border: `1px solid ${C.line}`, color: C.ink }} data-testid={`measure-${f}`} />
+                    <span className="w-6 text-xs" style={{ color: C.mute }}>{m.unit}</span>
+                  </div>
+                ); })}
+                {s.hint && <p className="text-xs" style={{ color: C.mute }}>{s.hint}</p>}
+                <Btn onClick={() => save(i)} disabled={busy != null || !dirty}>{busy === i ? <Loader2 className="animate-spin" size={18} /> : null}{done && !dirty ? "Saved" : "Save"}</Btn>
+                {msg && msg.step === i && <Msg kind={msg.kind}>{msg.text}</Msg>}
+              </div>
+            </li>
+          );
+        })}
+        <li className="border-t pt-4" style={{ borderColor: C.line }}>
+          {head(machine.some((t) => t.date === me.today), "Jump and squeeze tests", "Staff run these on the VALD machines. Nothing to type.")}
+          <div className="mt-2 pl-9">
+            {machine.length === 0 ? <p className="text-xs" style={{ color: C.mute }}>No tests yet. Your results appear here by themselves.</p> : (
+              <ul className="space-y-1">{machine.map((t) => (
+                <li key={t.label} className="flex items-center gap-3"><span className="flex-1">{t.label}</span><span className="font-semibold tabular-nums">{t.value}{t.unit ? ` ${t.unit}` : ""}</span>
+                  <span className="w-16 text-right text-xs" style={{ color: C.mute }}>{t.date === me.today ? "Today" : shortDate(t.date)}</span></li>
+              ))}</ul>
+            )}
+          </div>
+        </li>
       </ul>
-      <div className="mt-4"><Btn onClick={save} disabled={busy || !dirty}>{busy ? <Loader2 className="animate-spin" size={18} /> : null}Save</Btn></div>
-      {msg && <Msg kind={msg.kind}>{msg.text}</Msg>}
     </Card>
   );
 }

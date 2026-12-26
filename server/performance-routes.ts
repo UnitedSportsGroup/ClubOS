@@ -43,7 +43,7 @@ import { registerCatapultSyncRoutes } from "./catapult-sync";
 import { registerValdSyncRoutes, valdConfigured } from "./vald-sync";
 import { registerPerformanceFormRoutes, todaysCheckIns } from "./performance-forms";
 import { answerText, formReport, isShown, liveQuestions, regionLabel, type FormDef } from "@shared/perf-forms";
-import { PLAYER_MEASURES, NO_MEASURES, ktwDifference, massChangePct, type Measures, type Reading, type SquadBody, type SquadTest } from "@shared/perf-squad";
+import { PLAYER_MEASURES, NO_MEASURES, BOARD_VALD, parseMeasure, ktwDifference, massChangePct, type Measures, type Reading, type SquadBody, type SquadTest } from "@shared/perf-squad";
 import { registerPerformanceAppRoutes } from "./performance-app";
 import { pendingRequestMatches, registerPerformanceAccessRoutes } from "./performance-access";
 import { registerPerformanceFilmRoutes } from "./performance-film";
@@ -625,6 +625,39 @@ export function registerPerformanceRoutes(app: Express) {
     res.json({ ok: true });
   }));
 
+  // ── staff entry of weights and knee to wall (the paper sheet at the training ground) ──
+  // The SAME row the player's own list writes (one value per player per day per measure), stamped with who typed it.
+  app.post(`${BASE}/measures`, ...gate, handle(async (req, res) => {
+    const v = viewer(req);
+    const id = Number(req.body?.contactId);
+    const today = nzToday();
+    const date = isIsoDate(req.body?.date) ? req.body.date : today;
+    if (date > today) return res.status(400).json({ message: "That day has not happened yet." });
+    if (!Number.isInteger(id) || !(await onRoster(v.org, id))) return res.status(404).json({ message: "That player is not on the squad." });
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+    const writes: { key: string; value: number | null }[] = [];
+    for (const m of PLAYER_MEASURES) {
+      if (!(m.field in body)) continue;                 // not sent = left alone
+      const r = parseMeasure(m.field, body[m.field]);
+      if ("error" in r) return res.status(400).json({ message: r.error, field: m.field });
+      writes.push({ key: m.key, value: r.value });
+    }
+    if (!writes.length) return res.status(400).json({ message: "Nothing to save." });
+    const ext = `app:${id}:${date}`;
+    for (const w of writes) {
+      if (w.value == null) {
+        await pool.query(`delete from perf_metric_values where organization_id = $1 and source = 'player_app' and external_key = $2 and metric_key = $3`, [v.org, ext, w.key]);
+      } else {
+        await pool.query(`
+          insert into perf_metric_values (organization_id, contact_id, observed_on, metric_key, value, source, external_key, entered_by)
+          values ($1,$2,$3,$4,$5,'player_app',$6,$7)
+          on conflict (organization_id, source, external_key, metric_key) do update set value = excluded.value, entered_by = excluded.entered_by, updated_at = now()`,
+          [v.org, id, date, w.key, w.value, ext, v.userId]);
+      }
+    }
+    res.json({ ok: true });
+  }));
+
   app.post(`${BASE}/rpe`, ...gate, handle(async (req, res) => {
     const v = viewer(req);
     const ids: number[] = Array.isArray(req.body?.contactIds) ? req.body.contactIds.map(Number) : [Number(req.body?.contactId)];
@@ -1005,13 +1038,15 @@ export function registerPerformanceRoutes(app: Express) {
     try {
       const a = athleteOf(req);
       const today = nzToday();
-      const [w, r, spells, pos, measures, ciDays] = await Promise.all([
+      const [w, r, spells, pos, measures, ciDays, machine] = await Promise.all([
         q(`select * from perf_wellness where contact_id = $1 and organization_id = $2 and date >= $3 order by date desc`, [a.contactId, a.org, addDays(today, -27)]),
         q(`select date, kind, rpe, minutes from perf_rpe where contact_id = $1 and organization_id = $2 and date >= $3 order by date desc`, [a.contactId, a.org, addDays(today, -27)]),
         q(`select status, started_on, ended_on, expected_return from perf_availability where contact_id = $1 and organization_id = $2`, [a.contactId, a.org]),
         one(`select m.position from club_squad_members m join club_squads s on s.id = m.squad_id where s.organization_id = $1 and m.contact_id = $2 and m.left_at is null limit 1`, [a.org, a.contactId]),
         todaysMeasures(a.org, a.contactId, today),
         q(`select distinct entry_date from perf_form_responses where organization_id = $1 and contact_id = $2 and not is_test and entry_date >= $3`, [a.org, a.contactId, addDays(today, -60)]),
+        q(`select metric_key, observed_on, max(value) hi from perf_metric_values where organization_id = $1 and contact_id = $2 and source = 'vald'
+             and metric_key = any($3::text[]) and observed_on <= $4 group by metric_key, observed_on order by observed_on desc`, [a.org, a.contactId, BOARD_VALD.map((b) => b.key), today]),
       ]);
       const days = new Set([...ciDays.map((x) => isoOf(x.entry_date)!), ...w.map((x) => isoOf(x.date)!)]);
       const wRows = w.map(toWellness);
@@ -1028,6 +1063,9 @@ export function registerPerformanceRoutes(app: Express) {
         streak: (() => { let n = 0; for (let d = days.has(today) ? today : addDays(today, -1); days.has(d); d = addDays(d, -1)) n++; return n; })(),
         role: a.staffRole ? "staff" : "player", staffRole: a.staffRole, notifyReports: a.notify,
         measures, checkedIn: days.has(today),
+        // The tests staff run on the machines (VALD): the player's latest of each, read-only.
+        machine: BOARD_VALD.flatMap((b) => { const row = machine.find((x) => x.metric_key === b.key); const m = metricByKey(b.key); if (!row) return [];
+          const f = 10 ** (m?.decimals ?? 1); return [{ label: b.short, value: Math.round(Number(row.hi) * f) / f, unit: m?.unit ?? null, date: isoOf(row.observed_on)! }]; }),
       });
     } catch (e) { console.error("[athlete] me", e); res.status(500).json({ message: "Could not load your check-in." }); }
   });
