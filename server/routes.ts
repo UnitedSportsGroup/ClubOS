@@ -24261,7 +24261,9 @@ export async function registerRoutes(
     // Discounts the club applies automatically — never honoured as a typed code,
     // so they can't be gamed or revealed. EARLYBIRD applies to every order until
     // its own end_date (then auto-drops); MULTITEAM applies when 2+ teams.
-    const AUTO_CODES = new Set(["MULTITEAM", "EARLYBIRD"]);
+    // SUPEREARLYBIRD (2026-12-29) is the first rung of a dated ladder: while it
+    // is live it REPLACES the early bird, never stacks on it.
+    const AUTO_CODES = new Set(["MULTITEAM", "EARLYBIRD", "SUPEREARLYBIRD"]);
 
     for (const raw of (Array.isArray(codes) ? codes : [])) {
       const code = String(raw || "").trim();
@@ -24276,10 +24278,14 @@ export async function registerRoutes(
     // gate below silently drops it once the deadline passes. MULTITEAM only when
     // the order has 2+ teams.
     if (teamCount >= 2 && !seen.has("MULTITEAM")) { wanted.push("MULTITEAM"); seen.add("MULTITEAM"); }
+    if (!seen.has("SUPEREARLYBIRD")) { wanted.push("SUPEREARLYBIRD"); seen.add("SUPEREARLYBIRD"); }
     if (!seen.has("EARLYBIRD")) { wanted.push("EARLYBIRD"); seen.add("EARLYBIRD"); }
 
     for (const code of wanted) {
       const isAuto = AUTO_CODES.has(code.toUpperCase());
+      // One early-bird rung at a time: the super early bird is resolved first,
+      // and while it holds the plain early bird is not applied.
+      if (code.toUpperCase() === "EARLYBIRD" && records["SUPEREARLYBIRD"]) continue;
       const d = await storage.getDiscountByCode(code, MFL_ORG_ID);
       if (!d || !d.code || d.status === "disabled") { if (!isAuto) rejected.push(code); continue; }
       const dCode: string = d.code;
@@ -24520,8 +24526,18 @@ export async function registerRoutes(
       // bird discount price with line through and special badge while it lasts
       // on this page too not just on checkout".
       const { rules: autoRules, records: autoRecords } = await resolveLeagueDiscounts([], 1, now);
-      const ebRule = autoRules.find((r) => r.code.toUpperCase() === "EARLYBIRD");
+      const ebRule = autoRules.find((r) => ["SUPEREARLYBIRD", "EARLYBIRD"].includes(r.code.toUpperCase()));
       const ebEnd = ebRule ? autoRecords[ebRule.code]?.endDate : null;
+      // While the super early bird runs, say what follows it (the plain early
+      // bird, if it is still to come) so the page can print the whole ladder.
+      let ebNext: { value: number; valueType: string; endsAt: string | null } | null = null;
+      if (ebRule && ebRule.code.toUpperCase() === "SUPEREARLYBIRD" && ebEnd) {
+        const nx = await storage.getDiscountByCode("EARLYBIRD", MFL_ORG_ID);
+        if (nx && nx.status !== "disabled" && nx.endDate && new Date(nx.endDate) > new Date(ebEnd)
+          && (!nx.startDate || new Date(nx.startDate) <= new Date(ebEnd))) {
+          ebNext = { value: Number(nx.value), valueType: nx.valueType === "percentage" ? "percentage" : "fixed", endsAt: new Date(nx.endDate).toISOString() };
+        }
+      }
       const autoDiscount = ebRule ? {
         code: ebRule.code,
         label: ebRule.label,
@@ -24529,6 +24545,7 @@ export async function registerRoutes(
         value: ebRule.value,
         combinesWithOrder: ebRule.combinesWithOrder,
         endsAt: ebEnd ? new Date(ebEnd).toISOString() : null,
+        next: ebNext,
       } : null;
 
       res.json({

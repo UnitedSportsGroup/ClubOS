@@ -151,7 +151,7 @@ export default function MflRegisterPage() {
   const validDiscountLines = (pricing?.discountLines || []).filter((l) => l.amountCents > 0);
   // Club-applied automatic discounts (early bird until deadline, multi-team for
   // 2+ teams) — shown as "auto" badges; the rest are the customer's typed codes.
-  const AUTO = ["EARLYBIRD", "MULTITEAM"];
+  const AUTO = ["SUPEREARLYBIRD", "EARLYBIRD", "MULTITEAM"];
   const autoDiscountLines = validDiscountLines.filter((l) => AUTO.includes(l.code.toUpperCase()));
 
   // Display figures: prefer server pricing, fall back to local gross.

@@ -60,7 +60,7 @@ interface RegisterData {
   upsells: { type: string; label: string; priceCents: number }[];
   earlyBird: { deadline: string | null; lateFeeCents: number; active: boolean };
   /** The discount the checkout auto-applies to one team right now (early bird), and when it stops. */
-  autoDiscount?: (DiscountRule & { endsAt: string | null }) | null;
+  autoDiscount?: (DiscountRule & { endsAt: string | null; next?: { value: number; valueType: string; endsAt: string | null } | null }) | null;
   depositCents: number | null;
   paymentPlan?: string;
   numWeeklyPayments?: number;
@@ -281,6 +281,18 @@ export default function MflLandingPage() {
   // #310 "Rendered more hooks than during the previous render" — a white
   // screen on the live registration page. The preview harness caught this.
   const countdown = useCountdown(data?.autoDiscount?.endsAt);
+  // When one rung of the early-bird ladder runs out while the page is open,
+  // ask the server once for the next rung instead of showing full price.
+  const rungRefetched = useRef<string | null>(null);
+  useEffect(() => {
+    const ends = data?.autoDiscount?.endsAt;
+    if (!slug || !ends || !countdown.expired || !data?.autoDiscount?.next || rungRefetched.current === ends) return;
+    rungRefetched.current = ends;
+    const t = setTimeout(() => {
+      fetch(`/api/public/league/register/${slug}`).then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) setData(d); }).catch(() => {});
+    }, 2000);
+    return () => clearTimeout(t);
+  }, [slug, countdown.expired, data?.autoDiscount?.endsAt, data?.autoDiscount?.next]);
 
   if (loading) {
     return (
@@ -368,6 +380,11 @@ export default function MflLandingPage() {
     return { full: teamCostCents, list, listPct, total, discount, deposit: pay.depositCents, weekly: pay.isWeeklyPlan ? (pay.weeklyAmountCents ?? 0) : 0 };
   };
   const promoPct = promo && promo.valueType === "percentage" ? `${Math.round(promo.value)}% off` : promo ? `${formatCurrency(Math.round(promo.value * 100), { fromCents: true })} off` : "";
+  // Two rungs: the super early bird, then the early bird. The name follows the code.
+  const promoName = promo && promo.code.toUpperCase() === "SUPEREARLYBIRD" ? "Super early bird" : "Early bird";
+  const nextRung = promo?.next && promo.next.valueType === "percentage" && promo.next.endsAt
+    ? `then ${Math.round(promo.next.value)}% off until ${new Date(promo.next.endsAt).toLocaleString("en-NZ", { timeZone: "Pacific/Auckland", weekday: "short", day: "numeric", month: "short" })}`
+    : "";
   // Lowest across the nights (varies by 5s/7s), for the "from $X" hints.
   const cheapest = divisions.length ? divisions.map((d) => priced(d)).sort((a, b) => a.total - b.total)[0] : null;
   const lowestWeeklyCents = isWeeklyPlan && cheapest ? cheapest.weekly : 0;
@@ -396,7 +413,7 @@ export default function MflLandingPage() {
   // Top bar messages — only the ones that are true right now.
   const barMessages: { key: string; node: React.ReactNode }[] = [];
   const pad = (n: number) => String(n).padStart(2, "0");
-  if (promo) barMessages.push({ key: "earlybird", node: <><Flame className="inline h-3.5 w-3.5 -mt-0.5 mr-1 align-middle" />Early bird {promoPct} ends in <span className="tabular-nums font-bold">{countdown.days}d {pad(countdown.hours)}h {pad(countdown.mins)}m {pad(countdown.secs)}s</span></> });
+  if (promo) barMessages.push({ key: "earlybird", node: <><Flame className="inline h-3.5 w-3.5 -mt-0.5 mr-1 align-middle" />{promoName} {promoPct} ends in <span className="tabular-nums font-bold">{countdown.days}d {pad(countdown.hours)}h {pad(countdown.mins)}m {pad(countdown.secs)}s</span></> });
   const tight = divisions
     .filter((d) => d.spotsLeft != null && d.spotsLeft > 0 && d.maxTeams != null && d.maxTeams > 0 && d.teamCount > d.maxTeams / 2)
     .sort((a, b) => (a.spotsLeft ?? 99) - (b.spotsLeft ?? 99))[0];
@@ -424,7 +441,7 @@ export default function MflLandingPage() {
           <div className="relative z-10 max-w-4xl mx-auto mt-6 rounded-2xl px-5 py-4 flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-6"
             style={{ background: `${BRAND.gold}1a`, border: `1px solid ${BRAND.gold}66` }} data-testid="early-bird-banner">
             <span className="inline-flex items-center gap-2 text-sm font-bold uppercase tracking-wider" style={{ color: BRAND.gold }}>
-              <Flame className="w-4 h-4" /> Early bird · {promoPct} every night
+              <Flame className="w-4 h-4" /> {promoName} · {promoPct} every night
             </span>
             <span className="inline-flex items-center gap-2.5 text-sm" style={{ color: BRAND.muted }}>
               Ends in <Countdown c={countdown} />
@@ -432,7 +449,7 @@ export default function MflLandingPage() {
           </div>
           {countdown.endLabel && (
             <p className="max-w-4xl mx-auto mt-2 text-center text-[12px]" style={{ color: BRAND.dim }}>
-              Early bird prices come off automatically at checkout until {countdown.endLabel} — no code needed.
+              {promoName} prices come off automatically at checkout until {countdown.endLabel}{nextRung ? `, ${nextRung}` : ""}. No code needed.
             </p>
           )}
         </div>
@@ -453,7 +470,7 @@ export default function MflLandingPage() {
       <section className="max-w-5xl mx-auto px-6 py-14 grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
           { icon: Trophy, label: "Format", value: "5 vs 5 & 7 vs 7" },
-          { icon: CreditCard, label: promo ? "Early bird from" : "From", value: cheapest && (promo || cheapest.list) ? <><s className="font-normal mr-1.5" style={{ color: BRAND.dim }}>{formatCurrency(cheapest.list ?? cheapest.full, { fromCents: true })}</s>{formatCurrency(lowestCents, { fromCents: true })} / team</> : `${formatCurrency(lowestCents, { fromCents: true })} / team` },
+          { icon: CreditCard, label: promo ? `${promoName} from` : "From", value: cheapest && (promo || cheapest.list) ? <><s className="font-normal mr-1.5" style={{ color: BRAND.dim }}>{formatCurrency(cheapest.list ?? cheapest.full, { fromCents: true })}</s>{formatCurrency(lowestCents, { fromCents: true })} / team</> : `${formatCurrency(lowestCents, { fromCents: true })} / team` },
           { icon: Calendar, label: "Season", value: seasonValue },
           { icon: MapPin, label: "Where", value: whereValue },
         ].map((c, i) => (
@@ -517,7 +534,7 @@ export default function MflLandingPage() {
         {promo && (
           <p className="text-center text-sm mb-2 inline-flex w-full items-center justify-center gap-2 flex-wrap" style={{ color: BRAND.muted }} data-testid="early-bird-cards-line">
             <Flame className="w-3.5 h-3.5" style={{ color: BRAND.gold }} />
-            <span>Early bird prices shown · ends in</span> <Countdown c={countdown} compact />
+            <span>{promoName} prices shown · ends in</span> <Countdown c={countdown} compact />
           </p>
         )}
         {(() => {
@@ -577,7 +594,7 @@ export default function MflLandingPage() {
                           beside it outlined so the two read as different things. */}
                       {promo && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full" style={{ background: BRAND.gold, color: BRAND.black }} data-testid={`early-bird-badge-${d.id}`}>
-                          <Flame className="w-3 h-3" /> Early bird · {promoPct}
+                          <Flame className="w-3 h-3" /> {promoName} · {promoPct}
                         </span>
                       )}
                       {halfFull && (
@@ -626,7 +643,7 @@ export default function MflLandingPage() {
                         <div className="flex justify-between gap-3"><span style={{ color: BRAND.muted }}>{d.badgeText || "Night discount"} · {price.listPct}% off</span><span style={{ color: BRAND.white }}>{formatCurrency(price.full, { fromCents: true })}</span></div>
                       )}
                       {price.discount > 0 && (
-                        <div className="flex justify-between gap-3"><span style={{ color: BRAND.muted }}>Early bird · {promoPct}</span><span className="font-bold" style={{ color: BRAND.gold }}>{formatCurrency(price.total, { fromCents: true })}</span></div>
+                        <div className="flex justify-between gap-3"><span style={{ color: BRAND.muted }}>{promoName} · {promoPct}</span><span className="font-bold" style={{ color: BRAND.gold }}>{formatCurrency(price.total, { fromCents: true })}</span></div>
                       )}
                     </div>
                   )}
