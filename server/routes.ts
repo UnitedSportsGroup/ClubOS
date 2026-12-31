@@ -18885,6 +18885,23 @@ export async function registerRoutes(
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  // Short family links for comms: join.cufc.co.nz/apa2027 → the template's CURRENT open link.
+  // The slug names a TEMPLATE, never a token, so replacing or switching off the open link in
+  // ClubOS is honoured here too. Add next year's agreement = one line.
+  const AGREE_SHORT_LINKS: Record<string, number> = { apa2027: 22 };
+  for (const [slug, templateId] of Object.entries(AGREE_SHORT_LINKS)) {
+    app.get(`/${slug}`, async (req, res, next) => {
+      try {
+        const [t] = await db.select().from(esignTemplates).where(eq(esignTemplates.id, templateId));
+        const ol = (t?.settings as any)?.openLink;
+        if (!t || (t.settings as any)?.published !== true || !ol?.enabled || !ol?.token || !ol?.clubSignature) return next();
+        const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
+        res.set("Cache-Control", "no-store");
+        res.redirect(302, esignOpenLinkUrl(ol.token, brandKeyOf(t.brand as any)) + qs);
+      } catch { next(); }
+    });
+  }
+
   app.get("/api/public/agree/:token", async (req, res) => {
     try {
       const t = await esignTplByOpenToken(String(req.params.token));

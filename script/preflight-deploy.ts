@@ -252,6 +252,7 @@ const CANARIES: Canary[] = [
   // moment they sign. Without it the signed-copy email's "Go to payment" 404s.
   { feature: "academy agreement pay", path: "/api/public/agreed/00000000000000000000000000000000", expect: [404] },
   // One-off "sign for the club" link (2026-12-31): a staff member holds this link.
+  { feature: "esign short family link", path: "/apa2027", expect: [302] },
   { feature: "esign club sign link", path: "/api/public/club-sign/00000000000000000000000000000000", expect: [404] },
 ];
 
