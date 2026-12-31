@@ -7,6 +7,7 @@
 // Legal basis: Contract and Commercial Law Act 2017 (Part 4).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SignaturePad } from "@/components/signature-pad";
+import { DobInput } from "@/components/ui/dob-input";
 import { Loader2, CheckCircle2, ShieldCheck, AlertTriangle, X, Lock, Users } from "lucide-react";
 
 interface ContentItem { kind: "p" | "bullet" | "numbered"; text: string }
@@ -324,8 +325,22 @@ export function NativeSign({ token, data }: { token: string; data: NativeSignDat
                         <label className="block text-[12px] font-semibold mb-1.5" style={{ color: "#5c5748" }}>
                           {f.label}{f.required !== false && <span style={{ color: B.goldDeep }}> *</span>}
                         </label>
+                        {f.type === "dob" ? (
+                          // Our own three typed boxes, never the browser's date picker: it
+                          // opened on today and looked different on every device.
+                          <DobInput
+                            unstyled
+                            tone="light"
+                            value={form[f.key] || ""}
+                            onChange={(e) => setForm((p) => ({ ...p, [f.key]: e.target.value }))}
+                            inputClassName={input + " !px-1"}
+                            inputStyle={inputStyle}
+                            labelStyle={{ color: "#8d8774" }}
+                            data-testid={`sign-field-${f.key}`}
+                          />
+                        ) : (
                         <input
-                          type={f.type === "dob" || f.type === "date" ? "date" : f.type === "phone" ? "tel" : "text"}
+                          type={f.type === "date" ? "date" : f.type === "phone" ? "tel" : f.type === "email" ? "email" : "text"}
                           inputMode={f.type === "bank" ? "numeric" : undefined}
                           value={form[f.key] || ""}
                           onChange={(e) => setForm((p) => ({ ...p, [f.key]: e.target.value }))}
@@ -333,6 +348,7 @@ export function NativeSign({ token, data }: { token: string; data: NativeSignDat
                           className={input}
                           style={inputStyle}
                         />
+                        )}
                         {f.help && <p className="text-[11px] mt-1" style={{ color: "#8d8774" }}>{f.help}</p>}
                       </div>
                     ))}
