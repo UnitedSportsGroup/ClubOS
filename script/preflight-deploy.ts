@@ -251,6 +251,8 @@ const CANARIES: Canary[] = [
   // Academy agreement → payment (2026-12-24): the page a family lands on the
   // moment they sign. Without it the signed-copy email's "Go to payment" 404s.
   { feature: "academy agreement pay", path: "/api/public/agreed/00000000000000000000000000000000", expect: [404] },
+  // One-off "sign for the club" link (2026-12-31): a staff member holds this link.
+  { feature: "esign club sign link", path: "/api/public/club-sign/00000000000000000000000000000000", expect: [404] },
 ];
 
 /** Where each canary's route is declared, so we can tell whether THIS tree
