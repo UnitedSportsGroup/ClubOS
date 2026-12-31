@@ -82,8 +82,8 @@ export default function ClubSignPage() {
               <div className="text-[13px] text-white/70">This is the link families use to sign and pay:</div>
               <div className="rounded-xl px-4 py-3 text-[14px] break-all bg-white text-black" data-testid="club-sign-family-url">{finished.familyUrl}</div>
               <div className="flex gap-2 flex-col sm:flex-row">
-                <button onClick={() => copy(finished.familyUrl)} className="h-[52px] flex-1 rounded-xl font-semibold text-[16px]" style={{ background: accent, color: "#111" }} data-testid="club-sign-copy">{copied ? "Copied" : "Copy link"}</button>
-                {canShare && <button onClick={() => (navigator as any).share({ url: finished.familyUrl }).catch(() => {})} className="h-[52px] flex-1 rounded-xl font-semibold text-[16px]" style={{ border: `1px solid ${border}`, color: "#fff" }}>Share</button>}
+                <button onClick={() => copy(finished.familyUrl)} className="h-[52px] shrink-0 w-full sm:w-auto sm:flex-1 rounded-xl font-semibold text-[16px]" style={{ background: accent, color: "#111" }} data-testid="club-sign-copy">{copied ? "Copied" : "Copy link"}</button>
+                {canShare && <button onClick={() => (navigator as any).share({ url: finished.familyUrl }).catch(() => {})} className="h-[52px] shrink-0 w-full sm:w-auto sm:flex-1 rounded-xl font-semibold text-[16px]" style={{ border: `1px solid ${border}`, color: "#fff" }}>Share</button>}
               </div>
             </div>
           </div>
