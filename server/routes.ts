@@ -18819,6 +18819,72 @@ export async function registerRoutes(
     return t;
   }
 
+  // ── Public: a one-off link for a named staff member to sign FOR THE CLUB ───
+  // (2026-12-31) No ClubOS login: the 128-bit token is the authentication, it
+  // works once, it expires, and it is tied to one user, whose name and email go
+  // on the signature exactly as if they had pressed "Open a link" themselves.
+  // Invites are made by script/make-club-sign-invite.ts, never from a request.
+  async function clubSignInvite(token: string) {
+    if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
+    const rows = esignRows(await db.execute(sql`
+      SELECT i.id, i.template_id, i.user_id, i.used_at, (i.expires_at < now()) AS expired,
+             u.email, u.first_name, u.last_name
+      FROM esign_club_sign_invites i JOIN users u ON u.id = i.user_id WHERE i.token = ${token}`));
+    return (rows[0] as any) ?? null;
+  }
+  app.get("/api/public/club-sign/:token", async (req, res) => {
+    try {
+      const inv = await clubSignInvite(String(req.params.token));
+      if (!inv) return res.status(404).json({ message: "This link isn't valid. Ask Daniel for a new one." });
+      const [t] = await db.select().from(esignTemplates).where(eq(esignTemplates.id, inv.template_id));
+      if (!t || !t.active) return res.status(404).json({ message: "This agreement isn't available any more." });
+      const st = (t.settings ?? {}) as any;
+      const ol = st.openLink;
+      const signed = !!inv.used_at && ol?.enabled === true && !!ol?.clubSignature && !!ol?.token;
+      res.json({
+        docTitle: (t.content as any)?.docTitle ?? t.name, brand: t.brand,
+        signerName: [inv.first_name, inv.last_name].filter(Boolean).join(" "),
+        firstName: inv.first_name ?? "",
+        state: inv.used_at ? "signed" : inv.expired ? "expired" : "open",
+        familyUrl: signed ? esignOpenLinkUrl(ol.token, brandKeyOf(t.brand as any)) : null,
+        signedBy: signed ? ol.clubSignature.name : null,
+      });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+  app.post("/api/public/club-sign/:token", async (req, res) => {
+    try {
+      const token = String(req.params.token);
+      const inv = await clubSignInvite(token);
+      if (!inv) return res.status(404).json({ message: "This link isn't valid. Ask Daniel for a new one." });
+      if (inv.used_at) return res.status(409).json({ message: "This has already been signed." });
+      if (inv.expired) return res.status(410).json({ message: "This link has expired. Ask Daniel for a new one." });
+      const [t] = await db.select().from(esignTemplates).where(eq(esignTemplates.id, inv.template_id));
+      if (!t || !t.active) return res.status(404).json({ message: "This agreement isn't available any more." });
+      const st = { ...((t.settings ?? {}) as any) };
+      if (!isPublished(st)) return res.status(400).json({ message: "This agreement isn't published yet." });
+      const { template, problems } = cleanTemplate({ ...t, settings: { ...st, published: true } }, { brandKey: brandKeyOf(t.brand as any) });
+      const more = [...problems, ...openLinkProblems(template)];
+      if (more.length) return res.status(400).json({ message: "The agreement needs fixing before it can be signed. Tell Daniel.", problems: more });
+      const b = req.body ?? {};
+      const signatureName = esignClean(b.signatureName, 120);
+      if (!signatureName || signatureName.length < 2 || b.consent !== true) return res.status(400).json({ message: "Type your full name and tick the box to sign for the club." });
+      const signatureImage = typeof b.signatureImage === "string" && b.signatureImage.startsWith("data:image") ? b.signatureImage.slice(0, 400000) : null;
+      if (!signatureImage) return res.status(400).json({ message: "Please draw your signature in the box." });
+      if (!inv.email) return res.status(400).json({ message: "Your account has no email address. Tell Daniel." });
+      // One winner: the claim is the single-use lock.
+      const claimed = esignRows(await db.execute(sql`
+        UPDATE esign_club_sign_invites SET used_at = now(), used_ip = ${esignIp(req)}, used_agent = ${String(req.headers["user-agent"] ?? "").slice(0, 300)}
+        WHERE token = ${token} AND used_at IS NULL AND expires_at > now() RETURNING id`));
+      if (!claimed.length) return res.status(409).json({ message: "This has already been signed." });
+      st.openLink = {
+        enabled: true, token: st.openLink?.token || esignToken(),
+        clubSignature: { name: signatureName, image: signatureImage, userId: inv.user_id, email: inv.email, adoptedAt: new Date().toISOString(), via: "club_sign_invite", inviteId: inv.id },
+      };
+      await db.update(esignTemplates).set({ settings: st }).where(eq(esignTemplates.id, t.id));
+      res.json({ ok: true, familyUrl: esignOpenLinkUrl(st.openLink.token, brandKeyOf(t.brand as any)), signedBy: signatureName });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
   app.get("/api/public/agree/:token", async (req, res) => {
     try {
       const t = await esignTplByOpenToken(String(req.params.token));

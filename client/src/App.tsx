@@ -231,6 +231,7 @@ const ESign = lazy(() => import("@/pages/esign"));
 const SignPage = lazy(() => import("@/pages/sign"));
 const AgreePage = lazy(() => import("@/pages/agree"));
 const AgreedPage = lazy(() => import("@/pages/agreed"));
+const ClubSignPage = lazy(() => import("@/pages/club-sign"));
 const SignDeclaration = lazy(() => import("@/pages/sign-declaration"));
 const StudioPublicPage = lazy(() => import("@/pages/studio-public"));
 const StudioPreviewPage = lazy(() => import("@/pages/studio-preview"));
@@ -1006,6 +1007,7 @@ function App() {
             {/* e-Sign template open link — one link, each person signs their own (2026-11-04). */}
             <Route path="/agree/:token" component={AgreePage} />
             <Route path="/agreed/:token" component={AgreedPage} />
+            <Route path="/club-sign/:token" component={ClubSignPage} />
             <Route path="/declaration/:token" component={SignDeclaration} />
             {/* USG Studio — public proposal pages (unlisted, no auth). Must
                 precede the 2-segment /:slug/* and 1-segment /:slug routes. */}

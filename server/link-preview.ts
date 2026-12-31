@@ -126,6 +126,20 @@ async function resolve(host: string, path: string): Promise<Omit<LinkPreview, "u
     };
   }
 
+  // A one-off link for a staff member to sign an agreement for the club.
+  if (seg[0] === "club-sign" && seg[1] && /^[A-Za-z0-9_-]{20,64}$/.test(seg[1])) {
+    const a = await one(`select t.name, t.content->>'docTitle' doc_title, t.organization_id from esign_club_sign_invites i
+        join esign_templates t on t.id = i.template_id where i.token = $1`, [seg[1]]);
+    if (!a) return { title: `Sign for the club · ${brand.name}`, description: "This link isn't valid.", siteName: brand.name, image: abs(brand.logo), noindex: true };
+    return {
+      title: `Sign for the club: ${a.doc_title || a.name}`,
+      description: "One signature from you, added to every family's copy. It takes a minute.",
+      siteName: orgName(a.organization_id),
+      image: abs(BRANDS[a.organization_id]?.logo ?? brand.logo),
+      noindex: true,
+    };
+  }
+
   // An agreement's open link (one link a whole group signs from) and the
   // "thank you, pay here" page behind it. Named by the agreement, never a person.
   if ((seg[0] === "agree" || seg[0] === "agreed") && seg[1] && /^[A-Za-z0-9_-]{20,64}$/.test(seg[1])) {

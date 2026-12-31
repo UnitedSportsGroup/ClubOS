@@ -84,7 +84,7 @@ function isPublicDarkSurface(): boolean {
     // SIU session film by share link (Performance → Video) — the same black + gold.
     startsWithAny("/film", "/films") ||
     // e-Sign: the signing page and the payables declaration.
-    startsWithAny("/sign", "/declaration", "/agree") ||
+    startsWithAny("/sign", "/declaration", "/agree", "/club-sign") ||
     // The members' booking page and the membership purchase page.
     path === "/members" ||
     path === "/membership" ||
