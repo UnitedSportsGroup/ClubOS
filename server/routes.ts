@@ -21,7 +21,7 @@ import { guardPublicForm, mintFormToken } from "./form-guard";
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { shortLinks, linkClicks, insertContactSchema, insertProgramSchema, insertRegistrationSchema, registrations, emailCampaigns, emailCampaignRecipients, emailUnsubscribes, inboxMessages, analyticsEvents, splitTests, splitTestVariants, apiKeys, customDomains, organizations, programs as programsTable, facilityBookings, facilities, clubs, projectBoards, projectGroups, projectTasks, sponsorshipDeals, sponsorshipDeliverables, sponsorshipOnboardingTemplates, sponsorshipProspects, sponsorshipPartners, sponsorshipPartnerContracts, grantFunders, grantApplications, grantFunderDeadlines, billboardDeals, leagueCompetitions, leagueDivisions, leagueTeams, leagueGames, leagueTeamMembers, leagueGameReferees, leagueAnnouncements, leagueGoals, leagueCards, leagueMedia, users as usersTable, terms, campDates, calendarEvents, eventInvitees, eventReminders, insertBudgetCostCentreSchema, insertBudgetLineSchema, type InsertCalendarCategory, skillsChallengeEntries, tournamentTeams, appUsers, foodTruckShifts, cicVendors, cicVendorBookings, esignDocuments, esignSigners, esignEvents, esignFields, esignTemplates, footballInstituteApplications, bookingRequests, cic7sRegistrations, cugcRegistrations, cugcFreeSessions, cugcAttendance, passwordResetTokens, clubLogoConsents, tournamentStaff, devicePushTokens, pushCampaigns, apiKeyRequestLogs, leagueWaitlist, licensingCriteria, licensingSubtasks, communityEvents, communityEventTasks, membershipTiers, members, membershipDeliverables, departments, goals, goalMeasures, taskTemplates, taskTemplateItems, proposals, proposalCategories, proposalEvents, insertProposalSchema, insertProposalCategorySchema, sponsors, sponsorLinkEvents, leaguePaymentReminders, leaguePaymentReminderEvents, contentItems, contentSessions, contentTasks, chatConversations, chatMessages, cicInterestRegistrations, payablesDeclarations, payablesDeclarationSignatories, payablesDeclarationEvents, contacts, contactRelationships, academyWaitlist, clubSquads, clubSquadMembers, discounts, predictorFixtures, predictorEntrants, predictorPredictions, predictorSquad, volunteers, volunteerTaskTypes, volunteerAssignments, behaviorEvents, attendance, sessionCoaches,
+import { shortLinks, linkClicks, insertContactSchema, insertProgramSchema, insertRegistrationSchema, registrations, emailCampaigns, emailCampaignRecipients, emailUnsubscribes, inboxMessages, analyticsEvents, splitTests, splitTestVariants, apiKeys, customDomains, organizations, programs as programsTable, facilityBookings, facilities, clubs, projectBoards, projectGroups, projectTasks, sponsorshipDeals, sponsorshipDeliverables, sponsorshipOnboardingTemplates, sponsorshipProspects, sponsorshipPartners, sponsorshipPartnerContracts, grantFunders, grantApplications, grantFunderDeadlines, billboardDeals, leagueCompetitions, leagueDivisions, leagueTeams, leagueGames, leagueTeamMembers, leagueGameReferees, leagueAnnouncements, leagueGoals, leagueCards, leagueMedia, users as usersTable, terms, campDates, calendarEvents, eventInvitees, eventReminders, insertBudgetCostCentreSchema, insertBudgetLineSchema, type InsertCalendarCategory, skillsChallengeEntries, tournamentTeams, appUsers, foodTruckShifts, cicVendors, cicVendorBookings, esignDocuments, esignSigners, esignEvents, esignFields, esignTemplates, esignTemplateDesigns, footballInstituteApplications, bookingRequests, cic7sRegistrations, cugcRegistrations, cugcFreeSessions, cugcAttendance, passwordResetTokens, clubLogoConsents, tournamentStaff, devicePushTokens, pushCampaigns, apiKeyRequestLogs, leagueWaitlist, licensingCriteria, licensingSubtasks, communityEvents, communityEventTasks, membershipTiers, members, membershipDeliverables, departments, goals, goalMeasures, taskTemplates, taskTemplateItems, proposals, proposalCategories, proposalEvents, insertProposalSchema, insertProposalCategorySchema, sponsors, sponsorLinkEvents, leaguePaymentReminders, leaguePaymentReminderEvents, contentItems, contentSessions, contentTasks, chatConversations, chatMessages, cicInterestRegistrations, payablesDeclarations, payablesDeclarationSignatories, payablesDeclarationEvents, contacts, contactRelationships, academyWaitlist, clubSquads, clubSquadMembers, discounts, predictorFixtures, predictorEntrants, predictorPredictions, predictorSquad, volunteers, volunteerTaskTypes, volunteerAssignments, behaviorEvents, attendance, sessionCoaches,
   registrationItems,
 } from "@shared/schema";
 import { isValidApiScope, API_SCOPES, normalizeProgramFilter, programFilterIsEmpty, programFilterSqlCondition, describeProgramFilter, rejectedProgramTokens, unknownProgramTypes, scopesOutsideProgramFilter, PROGRAM_TYPES, type ProgramFilter } from "@shared/api-scopes";
@@ -18386,6 +18386,46 @@ export async function registerRoutes(
     return { formSigner, other };
   }
 
+  const esignFmtStampNZ = (d: Date | string | null | undefined): string => {
+    if (!d) return "";
+    const dt = typeof d === "string" ? new Date(d) : d;
+    return dt.toLocaleString("en-NZ", { timeZone: "Pacific/Auckland", dateStyle: "long", timeStyle: "short" }) + " NZT";
+  };
+  async function esignRenderDesigned(
+    tpl: typeof esignTemplates.$inferSelect,
+    p: { fdDisplay: Record<string, any> | null; fd: Record<string, any> | null; primary: any; counter: any },
+  ): Promise<Uint8Array | null> {
+    const [design] = await db.select().from(esignTemplateDesigns).where(eq(esignTemplateDesigns.templateId, tpl.id));
+    if (!design) return null;
+    const { esignDesignKey } = await import("@shared/esign-design");
+    if (design.contentKey !== esignDesignKey(tpl.content, tpl.form)) {
+      console.warn(`[esign] template ${tpl.id}: the designed PDF is older than the template's words; using the plain copy`);
+      return null;
+    }
+    const text: Record<string, string | null> = { ...(p.fdDisplay ?? {}) };
+    const images: Record<string, string | null> = {};
+    const typed: Record<string, string | null> = {};
+    text.sg_club_name = p.counter?.signatureName ?? null;
+    text.sg_club_date = esignFmtStampNZ(p.counter?.signedAt);
+    images.sg_club_sig = p.counter?.signatureImage ?? null;
+    typed.sg_club_sig = p.counter?.signatureName ?? null;
+    text.sg_player_name = p.primary?.signatureName ?? null;
+    text.sg_player_date = esignFmtStampNZ(p.primary?.signedAt);
+    images.sg_player_sig = p.primary?.signatureImage ?? null;
+    typed.sg_player_sig = p.primary?.signatureName ?? null;
+    if (p.fd?.guardian_name) {
+      text.sg_guardian_name = [String(p.fd.guardian_name), p.fd.guardian_relationship ? String(p.fd.guardian_relationship) : null].filter(Boolean).join(" · ");
+      text.sg_guardian_date = esignFmtStampNZ(p.primary?.signedAt);
+      images.sg_guardian_sig = p.fd.guardian_signature ?? null;
+      typed.sg_guardian_sig = String(p.fd.guardian_name);
+    } else {
+      const age = p.fd?.dob ? esignAgeAt(String(p.fd.dob), p.primary?.signedAt ? new Date(p.primary.signedAt) : new Date()) : null;
+      if (age != null && age >= 18) text.sg_guardian_name = "Not required: the player is 18 or over";
+    }
+    const { stampDesignedPdf } = await import("./esign-designed-pdf");
+    return stampDesignedPdf({ basePdf: Buffer.from(design.pdfB64, "base64"), layout: design.layout as any, text, images, typedFallback: typed });
+  }
+
   async function esignRenderNativeDoc(
     doc: typeof esignDocuments.$inferSelect,
     tpl: typeof esignTemplates.$inferSelect,
@@ -18425,6 +18465,15 @@ export async function registerRoutes(
     const guardian = final && fd?.guardian_name
       ? { name: String(fd.guardian_name), relationship: fd.guardian_relationship ? String(fd.guardian_relationship) : null, signatureImage: fd.guardian_signature ?? null, signedAt: primary?.signedAt ?? null }
       : null;
+    // A template with a designed PDF gets its signed copy on that design, as long as
+    // the design was built for the words the template has now. Anything wrong with
+    // it falls back to the plain typeset copy: a design must never stop a signing.
+    if (final) {
+      try {
+        const designed = await esignRenderDesigned(tpl, { fdDisplay, fd, primary, counter });
+        if (designed) return designed;
+      } catch (e: any) { console.error("[esign] designed copy failed, using the plain one:", e?.message); }
+    }
     const { renderNativePdf } = await import("./esign-native-pdf");
     return renderNativePdf({
       brand: tpl.brand as Record<string, any>,

@@ -110,7 +110,7 @@ const PROGRAMMES: ProgrammeSeed[] = [
     section: "core",
     ageMin: 13,
     ageMax: 17,
-    descriptionShort: "Four trainings a week, 11-a-side, competitive league football.",
+    descriptionShort: "Three trainings a week plus a match day, 11-a-side, competitive league football.",
     // The club runs 2×U13, U14, U15 and U17 teams — there is no U16 grade, which
     // is why the fee table splits U13–U15 from U17 with nothing in between.
     options: [

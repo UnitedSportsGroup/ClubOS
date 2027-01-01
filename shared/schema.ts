@@ -5339,6 +5339,15 @@ export const esignTemplates = pgTable("esign_templates", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+// A designed PDF that a template's signed copies are stamped onto (shared/esign-design.ts).
+export const esignTemplateDesigns = pgTable("esign_template_designs", {
+  templateId: integer("template_id").primaryKey().references(() => esignTemplates.id, { onDelete: "cascade" }),
+  contentKey: text("content_key").notNull(),
+  pdfB64: text("pdf_b64").notNull(),
+  layout: jsonb("layout").$type<{ pageCount: number; slots: Record<string, { page: number; x: number; y: number; w: number; h: number; size?: number; lines?: number }> }>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const insertEsignTemplateSchema = createInsertSchema(esignTemplates).omit({ id: true, createdAt: true });
 export type InsertEsignTemplate = z.infer<typeof insertEsignTemplateSchema>;
 export type EsignTemplate = typeof esignTemplates.$inferSelect;
