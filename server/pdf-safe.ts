@@ -9,11 +9,11 @@ const ok = (ch: string) => {
 };
 export function pdfSafe(s: unknown): string {
   let out = "";
-  for (const ch of String(s ?? "")) {
+  for (const ch of Array.from(String(s ?? ""))) {
     if (ok(ch)) { out += ch; continue; }
     if (ch === "\t" || ch === "\r") { out += " "; continue; }
     const base = ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    out += base && [...base].every(ok) ? base : "?";
+    out += base && Array.from(base).every(ok) ? base : "?";
   }
   return out;
 }
