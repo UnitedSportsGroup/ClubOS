@@ -5,6 +5,7 @@
 // the electronic signature its weight under the Contract and Commercial Law
 // Act 2017 (Part 4).
 import crypto from "crypto";
+import { pdfSafe } from "./pdf-safe";
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
 
 export function sha256Hex(bytes: Uint8Array | Buffer): string {
@@ -79,12 +80,12 @@ export async function buildSignedPdf(opts: {
             const dw = img.width * scale, dh = img.height * scale;
             pg.drawImage(img, { x: bx + (bw - dw) / 2, y: byBottom + (bh - dh) / 2, width: dw, height: dh });
           } else if (f.value) {
-            pg.drawText(f.value, { x: bx + 2, y: byBottom + bh * 0.28, size: Math.min(bh * 0.7, 16), font, color: INK });
+            pg.drawText(pdfSafe(f.value), { x: bx + 2, y: byBottom + bh * 0.28, size: Math.min(bh * 0.7, 16), font, color: INK });
           }
         } else if (f.type === "checkbox") {
           if (f.value === "true") pg.drawText("X", { x: bx + bw * 0.2, y: byBottom + bh * 0.15, size: Math.min(bh, bw) * 0.85, font: bold, color: INK });
         } else if (f.value) { // text | date
-          pg.drawText(String(f.value).slice(0, 200), { x: bx + 2, y: byBottom + bh * 0.28, size: Math.min(bh * 0.62, 11), font, color: INK });
+          pg.drawText(pdfSafe(String(f.value).slice(0, 200)), { x: bx + 2, y: byBottom + bh * 0.28, size: Math.min(bh * 0.62, 11), font, color: INK });
         }
       } catch { /* skip a bad field/image, keep going */ }
     }
@@ -96,7 +97,7 @@ export async function buildSignedPdf(opts: {
   let y = A4.h - margin;
 
   const text = (s: string, x: number, yy: number, size = 10, f: PDFFont = font, color = INK) =>
-    page.drawText(s, { x, y: yy, size, font: f, color });
+    page.drawText(pdfSafe(s), { x, y: yy, size, font: f, color });
 
   const ensureSpace = (need: number) => {
     if (y - need < margin) {

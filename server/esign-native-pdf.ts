@@ -5,6 +5,7 @@
 // and at finalize (filled details + signatures; the certificate page is then
 // appended by buildSignedPdf). The web signing page renders the SAME content
 // JSON, so the page a signer reads and the PDF we archive can never diverge.
+import { pdfSafe } from "./pdf-safe";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
 
 export interface NativeTemplateContent {
@@ -93,7 +94,7 @@ export async function renderNativePdf(opts: RenderNativeOpts): Promise<Uint8Arra
 
   const wrap = (text: string, f: PDFFont, size: number, maxW: number): string[] => {
     const out: string[] = [];
-    for (const hard of String(text).split("\n")) {
+    for (const hard of pdfSafe(text).split("\n")) {
       const words = hard.split(/\s+/).filter(Boolean);
       if (!words.length) { out.push(""); continue; }
       let line = "";
@@ -119,7 +120,7 @@ export async function renderNativePdf(opts: RenderNativeOpts): Promise<Uint8Arra
       ensure(lh);
       const x = M + indent + (o?.hang && i > 0 ? f.widthOfTextAtSize(o.hang, size) : 0);
       const s = o?.hang && i === 0 ? `${o.hang}${lines[i]}` : lines[i];
-      page.drawText(s, { x: o?.hang && i === 0 ? M + indent : x, y, size, font: f, color });
+      page.drawText(pdfSafe(s), { x: o?.hang && i === 0 ? M + indent : x, y, size, font: f, color });
       y -= lh;
     }
     y -= o?.gap ?? 0;
@@ -152,13 +153,13 @@ export async function renderNativePdf(opts: RenderNativeOpts): Promise<Uint8Arra
   const orgLabel = String(opts.brand?.orgLabel || "");
   if (orgLabel) {
     const w = bold.widthOfTextAtSize(orgLabel.toUpperCase(), 8.5);
-    page.drawText(orgLabel.toUpperCase(), { x: (A4.w - w) / 2, y, size: 8.5, font: bold, color: ACCENT });
+    page.drawText(pdfSafe(orgLabel.toUpperCase()), { x: (A4.w - w) / 2, y, size: 8.5, font: bold, color: ACCENT });
     y -= 22;
   }
   const titleLines = wrap(opts.content.docTitle, bold, 19, A4.w - M * 2);
   for (const l of titleLines) {
     const w = bold.widthOfTextAtSize(l, 19);
-    page.drawText(l, { x: (A4.w - w) / 2, y, size: 19, font: bold, color: INK });
+    page.drawText(pdfSafe(l), { x: (A4.w - w) / 2, y, size: 19, font: bold, color: INK });
     y -= 24;
   }
   y -= 4;
@@ -189,11 +190,11 @@ export async function renderNativePdf(opts: RenderNativeOpts): Promise<Uint8Arra
       const raw = opts.formData?.[f.key];
       const val = raw != null && String(raw).trim() !== "" ? String(raw) : null;
       ensure(20);
-      page.drawText(f.label, { x: M, y, size: 8.6, font: bold, color: MUTE });
+      page.drawText(pdfSafe(f.label), { x: M, y, size: 8.6, font: bold, color: MUTE });
       if (val) {
         const lines = wrap(val, font, 10, A4.w - M * 2 - labelW);
         for (let i = 0; i < lines.length; i++) {
-          page.drawText(lines[i], { x: M + labelW, y, size: 10, font, color: INK });
+          page.drawText(pdfSafe(lines[i]), { x: M + labelW, y, size: 10, font, color: INK });
           if (i < lines.length - 1) { y -= 13; ensure(16); }
         }
       } else {
@@ -203,8 +204,8 @@ export async function renderNativePdf(opts: RenderNativeOpts): Promise<Uint8Arra
     }
     if (opts.refereeEmail) {
       ensure(20);
-      page.drawText("Email", { x: M, y, size: 8.6, font: bold, color: MUTE });
-      page.drawText(opts.refereeEmail, { x: M + labelW, y, size: 10, font, color: INK });
+      page.drawText(pdfSafe("Email"), { x: M, y, size: 8.6, font: bold, color: MUTE });
+      page.drawText(pdfSafe(opts.refereeEmail), { x: M + labelW, y, size: 10, font, color: INK });
       y -= 19;
     }
     y -= 6;
@@ -218,10 +219,10 @@ export async function renderNativePdf(opts: RenderNativeOpts): Promise<Uint8Arra
     ensure(96);
     const top = y;
     page.drawRectangle({ x: M, y: y - 84, width: A4.w - M * 2, height: 84, borderColor: LINE, borderWidth: 1, color: rgb(0.99, 0.985, 0.972) });
-    page.drawText(roleLabel.toUpperCase(), { x: M + 14, y: top - 18, size: 8, font: bold, color: ACCENT });
-    page.drawText(name || "Name: ______________________", { x: M + 14, y: top - 36, size: 11, font: bold, color: INK });
-    if (sub) page.drawText(sub, { x: M + 14, y: top - 50, size: 8.5, font, color: MUTE });
-    page.drawText(when ? `Signed ${fmtNz(when)}` : "Date: ______________________", { x: M + 14, y: top - 70, size: 8.5, font, color: when ? INK : MUTE });
+    page.drawText(pdfSafe(roleLabel.toUpperCase()), { x: M + 14, y: top - 18, size: 8, font: bold, color: ACCENT });
+    page.drawText(pdfSafe(name || "Name: ______________________"), { x: M + 14, y: top - 36, size: 11, font: bold, color: INK });
+    if (sub) page.drawText(pdfSafe(sub), { x: M + 14, y: top - 50, size: 8.5, font, color: MUTE });
+    page.drawText(pdfSafe(when ? `Signed ${fmtNz(when)}` : "Date: ______________________"), { x: M + 14, y: top - 70, size: 8.5, font, color: when ? INK : MUTE });
     if (img) {
       try {
         const png = await pdf.embedPng(decodePng(img));
@@ -229,10 +230,10 @@ export async function renderNativePdf(opts: RenderNativeOpts): Promise<Uint8Arra
         page.drawImage(png, { x: A4.w - M - 16 - png.width * s, y: top - 16 - png.height * s, width: png.width * s, height: png.height * s });
       } catch { /* bad image — leave blank */ }
     } else if (name) {
-      page.drawText(name, { x: A4.w - M - 200, y: top - 46, size: 16, font: italic, color: INK });
+      page.drawText(pdfSafe(name), { x: A4.w - M - 200, y: top - 46, size: 16, font: italic, color: INK });
     } else {
       page.drawLine({ start: { x: A4.w - M - 200, y: top - 52 }, end: { x: A4.w - M - 16, y: top - 52 }, thickness: 0.8, color: LINE });
-      page.drawText("signature", { x: A4.w - M - 130, y: top - 62, size: 7, font, color: MUTE });
+      page.drawText(pdfSafe("signature"), { x: A4.w - M - 130, y: top - 62, size: 7, font, color: MUTE });
     }
     y -= 96;
   };
@@ -257,7 +258,7 @@ export async function renderNativePdf(opts: RenderNativeOpts): Promise<Uint8Arra
     const tl = wrap(ap.title, bold, 15, A4.w - M * 2);
     for (const l of tl) {
       const w = bold.widthOfTextAtSize(l, 15);
-      page.drawText(l, { x: (A4.w - w) / 2, y, size: 15, font: bold, color: INK });
+      page.drawText(pdfSafe(l), { x: (A4.w - w) / 2, y, size: 15, font: bold, color: INK });
       y -= 20;
     }
     y -= 6;
@@ -278,7 +279,7 @@ export async function renderNativePdf(opts: RenderNativeOpts): Promise<Uint8Arra
   const pages = pdf.getPages();
   pages.forEach((pg, i) => {
     const label = `${opts.content.docTitle}${opts.envelopeId ? `  ·  CLUBOS-${opts.envelopeId}` : ""}  ·  Page ${i + 1} of ${pages.length}`;
-    pg.drawText(label, { x: M, y: 26, size: 7, font, color: MUTE });
+    pg.drawText(pdfSafe(label), { x: M, y: 26, size: 7, font, color: MUTE });
   });
 
   return pdf.save();

@@ -19418,7 +19418,21 @@ export async function registerRoutes(
       if (!loaded) return res.status(404).json({ message: "This signing link is invalid or has expired." });
       const { signer, doc } = loaded;
       if (doc.status === "voided") return res.status(400).json({ message: "This document has been voided." });
-      if (signer.status === "signed") return res.status(400).json({ message: "You have already signed this document." });
+      if (signer.status === "signed") {
+        // Everyone has signed but the completed copy was never made (making it failed
+        // after the signature was saved). Pressing Sign again finishes the job: it makes
+        // the copy, emails it and hands over to payment. It never signs twice.
+        if (doc.status !== "completed" && doc.status !== "voided") {
+          const everyone = await db.select().from(esignSigners).where(eq(esignSigners.documentId, doc.id));
+          if (everyone.length && everyone.every((s) => s.status === "signed")) {
+            await esignFinalize(doc.id);
+            let next: string | null = null;
+            try { if (await academyAgreementFor(signer.token)) next = `/agreed/${signer.token}`; } catch { /* the copy is made either way */ }
+            return res.json({ ok: true, allComplete: true, next });
+          }
+        }
+        return res.status(400).json({ message: "You have already signed this document." });
+      }
       if (doc.sequential) {
         const others = await db.select().from(esignSigners).where(eq(esignSigners.documentId, doc.id));
         const waitingOn = others.find((s) => s.signingOrder < signer.signingOrder && s.status !== "signed");
